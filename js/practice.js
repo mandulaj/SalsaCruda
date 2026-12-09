@@ -97,6 +97,7 @@ window.SalsaApp = window.SalsaApp || {};
     } else {
       const name = displayName(fig);
       const meta = storage.getUserMeta(fig.id);
+      const summaryText = meta.customSummary || fig.summary;
       const levelInfo = LEVELS[fig.level] || { short: `L${fig.level}` };
       const handLabel = HAND_HOLDS[fig.handHold] || fig.handHold;
       const firstBar = fig.steps && fig.steps[0];
@@ -140,7 +141,7 @@ window.SalsaApp = window.SalsaApp || {};
               `
               : `
                 <div class="quiz-prompt">
-                  <p class="quiz-desc-prompt">${esc(fig.summary)}</p>
+                  <p class="quiz-desc-prompt">${esc(summaryText)}</p>
                   ${
                     firstBar
                       ? `<p class="quiz-cue-preview"><strong>1-2-3:</strong> ${esc(firstBar.c123.cue)}<br><strong>5-6-7:</strong> ${esc(firstBar.c567.cue)}</p>`
@@ -165,7 +166,7 @@ window.SalsaApp = window.SalsaApp || {};
                     <h3>${esc(name)}</h3>
                     ${fig.translation ? `<span class="card-translation">“${esc(fig.translation)}”</span>` : ''}
                   </div>
-                  <p style="margin:4px 0 8px; font-size:0.86rem; color:var(--text-muted);">${esc(fig.summary)}</p>
+                  <p style="margin:4px 0 8px; font-size:0.86rem; color:var(--text-muted);">${esc(summaryText)}</p>
                   ${stepsHtml}
                   ${meta.notes ? `<p class="quiz-user-note">📝 Your note: ${esc(meta.notes)}</p>` : ''}
                 </div>

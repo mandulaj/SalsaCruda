@@ -62,7 +62,7 @@ window.SalsaApp = window.SalsaApp || {};
   }
 
   function getUserMeta(id) {
-    return state.userFigures[id] || { status: 'none', customName: '', notes: '', videoUrl: '' };
+    return state.userFigures[id] || { status: 'none', customName: '', customSummary: '', notes: '', videoUrl: '' };
   }
 
   function setUserMeta(id, patch) {
@@ -71,6 +71,7 @@ window.SalsaApp = window.SalsaApp || {};
     if (
       next.status === 'none' &&
       !next.customName &&
+      !next.customSummary &&
       !next.notes &&
       !next.videoUrl
     ) {

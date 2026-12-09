@@ -336,8 +336,9 @@ window.SalsaApp = window.SalsaApp || {};
   // ==================== 3D CAMERA & INTERACTIVE CANVAS ENGINE ====================
   const cam = {
     viewMode: '3d',
+    ruedaMode: false, // false = 1 couple, true = 4 couples in Rueda circle
     yaw: 0.35,
-    pitch: 0.44, // slightly lower 3/4 eye-level angle so overhead arms & height pop clearly!
+    pitch: 0.44,
     defaultYaw: 0.35,
     defaultPitch3d: 0.44,
     defaultPitchTop: 1.50
@@ -353,7 +354,8 @@ window.SalsaApp = window.SalsaApp || {};
     dragging: false,
     lastPtrX: 0,
     lastPtrY: 0,
-    lastBeat: 0
+    lastBeat: 1,
+    activeBeat: 1
   };
 
   function lerp(a, b, t) {
@@ -392,23 +394,149 @@ window.SalsaApp = window.SalsaApp || {};
     const sy = Math.sin(cam.yaw);
     const rx = p.x * cy - p.y * sy;
     const ry = p.x * sy + p.y * cy;
-    const rz = p.z - 42; // centered slightly higher so overhead arms fit generously
+    const rz = p.z - 40;
 
     const cp = Math.cos(cam.pitch);
     const sp = Math.sin(cam.pitch);
     const camY = ry * sp - rz * cp;
     const depth = ry * cp + rz * sp;
 
-    const camDist = 375;
-    const focal = Math.min(w, h) * 1.32;
+    const camDist = cam.ruedaMode ? 575 : 375;
+    const focal = Math.min(w, h) * (cam.ruedaMode ? 1.24 : 1.32);
     const scale = focal / Math.max(95, camDist - depth);
 
     return {
       sx: w * 0.5 + rx * scale,
-      sy: h * 0.55 + camY * scale,
+      sy: h * (cam.ruedaMode ? 0.53 : 0.55) + camY * scale,
       depth,
       scale
     };
+  }
+
+  // Transform a local single-couple dancer pose (centered at 160,110) into Rueda slot angle `slotDeg` at radius `R`
+  function transformToRuedaSlot(localPose, slotDeg, radius, scalePos = 0.68) {
+    const rad = (slotDeg * Math.PI) / 180;
+    const cx = Math.cos(rad) * radius;
+    const cy = Math.sin(rad) * radius;
+    // Tangent orientation: couple faces each other along the circle tangent, with -Y pointing inward to center
+    const tangRad = rad + Math.PI / 2;
+    const lx = (localPose.x - 160) * scalePos;
+    const ly = (localPose.y - 110) * scalePos;
+    const c = Math.cos(tangRad);
+    const s = Math.sin(tangRad);
+    return {
+      x: 160 + cx + lx * c - ly * s,
+      y: 110 + cy + lx * s + ly * c,
+      a: localPose.a + slotDeg + 90,
+      foot: localPose.foot,
+      spin: localPose.spin || ''
+    };
+  }
+
+  function getRuedaSwitchMode(fig) {
+    if (!fig) return { shift: 0, crossCenter: false, fake: false };
+    const id = fig.id;
+    if (id === 'tarro') return { shift: 0, crossCenter: false, fake: true };
+    if (id === 'la-cruz') return { shift: 2, crossCenter: true, fake: false };
+    if (id === 'dame-dos') return { shift: 2, crossCenter: false, fake: false };
+    if (
+      id === 'dame' ||
+      id === 'dame-una-con-una' ||
+      id === 'enchufla-y-dame' ||
+      id === 'prima' ||
+      id === 'pelota' ||
+      id === 'festival-de-pelotas' ||
+      id === 'puente' ||
+      id === 'trenza' ||
+      id === 'chao' ||
+      fig.category === 'partner-change'
+    ) {
+      return { shift: 1, crossCenter: false, fake: false };
+    }
+    return { shift: 0, crossCenter: false, fake: false };
+  }
+
+  // Build 4 couple poses arranged around the Rueda circle (with partner-change travel!)
+  function buildRuedaCouples(basePose, fig, beat) {
+    const R = 114;
+    const sw = getRuedaSwitchMode(fig);
+    const couples = [];
+
+    // Progress of partner switch across beats 1..8 (0 at beat 1, 1 by beat 3..8)
+    let switchProg = 0;
+    if (sw.shift > 0) {
+      if (beat === 1) switchProg = 0.15;
+      else if (beat === 2) switchProg = 0.62;
+      else switchProg = 1.0;
+    } else if (sw.fake) {
+      if (beat === 1) switchProg = 0.25;
+      else if (beat === 2) switchProg = 0.55;
+      else switchProg = 0.0;
+    }
+
+    for (let i = 0; i < 4; i++) {
+      // Counter-clockwise slots: 0°, -90°, -180°, -270°
+      const slotDeg = -i * 90;
+      const targetSlot = (i + (sw.fake ? 1 : sw.shift)) % 4;
+      const targetDeg = -targetSlot * 90;
+
+      // Follower stays at her slot dancing her part
+      const fPose = transformToRuedaSlot(basePose.f, slotDeg, R);
+
+      // Leader either dances in slot i, OR travels CCW (or across center) to targetSlot!
+      let lPose;
+      let armMode = basePose.arm;
+      if (sw.shift > 0 || sw.fake) {
+        const startSlotPos = transformToRuedaSlot(basePose.l, slotDeg, R);
+        const destSlotPos = transformToRuedaSlot(basePose.l, targetDeg, R);
+        if (sw.crossCenter && switchProg < 1) {
+          // Cut straight across the center of the circle
+          lPose = {
+            x: lerp(startSlotPos.x, destSlotPos.x, switchProg),
+            y: lerp(startSlotPos.y, destSlotPos.y, switchProg),
+            a: lerp(startSlotPos.a, destSlotPos.a, switchProg),
+            foot: basePose.l.foot,
+            spin: basePose.l.spin || ''
+          };
+          armMode = 'free-spin';
+        } else {
+          // Travel smoothly along an inner arc of the Rueda circle!
+          const travelDeg = slotDeg - (sw.fake ? 90 : sw.shift * 90) * switchProg;
+          const travelR = switchProg > 0 && switchProg < 1 ? R - 22 : R;
+          lPose = transformToRuedaSlot(basePose.l, travelDeg, travelR);
+          if (switchProg > 0 && switchProg < 0.95) {
+            armMode = 'free-spin';
+          }
+        }
+      } else {
+        lPose = transformToRuedaSlot(basePose.l, slotDeg, R);
+      }
+
+      couples.push({
+        index: i,
+        isPrimary: i === 0,
+        l: lPose,
+        f: fPose,
+        arm: armMode,
+        slotDeg,
+        targetDeg,
+        showTravelArrow: sw.shift > 0 || sw.fake,
+        crossCenter: sw.crossCenter,
+        isFake: sw.fake
+      });
+    }
+
+    // For partner-change figures where Leader i arrives at Follower (i+shift), pair hands with their NEW follower!
+    if (sw.shift > 0 && switchProg >= 0.95) {
+      return couples.map((c, i) => {
+        const newPartner = couples[(i + sw.shift) % 4];
+        return {
+          ...c,
+          fForHands: newPartner.f
+        };
+      });
+    }
+    return couples.map((c) => ({ ...c, fForHands: c.f }));
   }
 
   function buildSkeleton(pose, armMode, isLeader) {
@@ -570,13 +698,14 @@ window.SalsaApp = window.SalsaApp || {};
     ctx.fillRect(0, 0, w, h);
 
     // 1. Dance floor circle & axes on Z=0
+    const floorR = cam.ruedaMode ? 172 : 92;
     ctx.strokeStyle = 'rgba(255, 245, 235, 0.1)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     const ringSteps = 48;
     for (let i = 0; i <= ringSteps; i++) {
       const ang = (i / ringSteps) * Math.PI * 2;
-      const pt = project3D({ x: Math.cos(ang) * 92, y: Math.sin(ang) * 92, z: 0 }, w, h);
+      const pt = project3D({ x: Math.cos(ang) * floorR, y: Math.sin(ang) * floorR, z: 0 }, w, h);
       if (i === 0) ctx.moveTo(pt.sx, pt.sy);
       else ctx.lineTo(pt.sx, pt.sy);
     }
@@ -585,10 +714,27 @@ window.SalsaApp = window.SalsaApp || {};
     ctx.fill();
     ctx.stroke();
 
-    const ax1 = project3D({ x: -92, y: 0, z: 0 }, w, h);
-    const ax2 = project3D({ x: 92, y: 0, z: 0 }, w, h);
-    const ay1 = project3D({ x: 0, y: -92, z: 0 }, w, h);
-    const ay2 = project3D({ x: 0, y: 92, z: 0 }, w, h);
+    // Inner Rueda ring guide
+    if (cam.ruedaMode) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(244, 185, 66, 0.16)';
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      for (let i = 0; i <= ringSteps; i++) {
+        const ang = (i / ringSteps) * Math.PI * 2;
+        const pt = project3D({ x: Math.cos(ang) * 102, y: Math.sin(ang) * 102, z: 0 }, w, h);
+        if (i === 0) ctx.moveTo(pt.sx, pt.sy);
+        else ctx.lineTo(pt.sx, pt.sy);
+      }
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const ax1 = project3D({ x: -floorR, y: 0, z: 0 }, w, h);
+    const ax2 = project3D({ x: floorR, y: 0, z: 0 }, w, h);
+    const ay1 = project3D({ x: 0, y: -floorR, z: 0 }, w, h);
+    const ay2 = project3D({ x: 0, y: floorR, z: 0 }, w, h);
     ctx.strokeStyle = 'rgba(255, 245, 235, 0.06)';
     ctx.beginPath();
     ctx.moveTo(ax1.sx, ax1.sy);
@@ -597,15 +743,46 @@ window.SalsaApp = window.SalsaApp || {};
     ctx.lineTo(ay2.sx, ay2.sy);
     ctx.stroke();
 
-    const skL = buildSkeleton(pose.l, pose.arm, true);
-    const skF = buildSkeleton(pose.f, pose.arm, false);
-    const hands = compute3DHands(skL, skF, pose.l, pose.f, pose.arm);
+    // Build list of couples to render (1 couple or 4-couple Rueda circle!)
+    const couples = cam.ruedaMode
+      ? buildRuedaCouples(pose, anim.fig, anim.activeBeat)
+      : [{ index: 0, isPrimary: true, l: pose.l, f: pose.f, fForHands: pose.f, arm: pose.arm, showTravelArrow: false }];
 
-    const alphaL = rolePref === 'follower' ? 0.28 : 1.0;
-    const alphaF = rolePref === 'leader' ? 0.28 : 1.0;
+    // Draw Rueda travel arrows on the floor for partner changes
+    if (cam.ruedaMode && couples[0] && couples[0].showTravelArrow) {
+      ctx.save();
+      ctx.strokeStyle = couples[0].isFake ? 'rgba(244, 185, 66, 0.4)' : 'rgba(240, 90, 59, 0.6)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 4]);
+      couples.forEach((c) => {
+        ctx.beginPath();
+        if (c.crossCenter) {
+          const sRad = (c.slotDeg * Math.PI) / 180;
+          const eRad = (c.targetDeg * Math.PI) / 180;
+          const p1 = project3D({ x: Math.cos(sRad) * 95, y: Math.sin(sRad) * 95, z: 1 }, w, h);
+          const p2 = project3D({ x: Math.cos(eRad) * 95, y: Math.sin(eRad) * 95, z: 1 }, w, h);
+          ctx.moveTo(p1.sx, p1.sy);
+          ctx.lineTo(p2.sx, p2.sy);
+        } else {
+          const steps = 12;
+          const startA = (c.slotDeg * Math.PI) / 180;
+          const endA = (c.targetDeg * Math.PI) / 180;
+          const diff = endA - startA;
+          const ccwDiff = diff > 0 ? diff - Math.PI * 2 : diff;
+          for (let s = 0; s <= steps; s++) {
+            const ang = startA + (ccwDiff * s) / steps;
+            const pt = project3D({ x: Math.cos(ang) * 92, y: Math.sin(ang) * 92, z: 1 }, w, h);
+            if (s === 0) ctx.moveTo(pt.sx, pt.sy);
+            else ctx.lineTo(pt.sx, pt.sy);
+          }
+        }
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
 
     // Ground shadows + facing floor arrow + spin-trail ring!
-    const drawFloorIndicators = (p, sk, color, alpha) => {
+    const drawFloorIndicators = (p, sk, color, alpha, highlightRing = false) => {
       const sp = project3D({ x: p.x - 160, y: p.y - 110, z: 0 }, w, h);
       ctx.save();
       ctx.globalAlpha = 0.28 * alpha;
@@ -614,7 +791,15 @@ window.SalsaApp = window.SalsaApp || {};
       ctx.ellipse(sp.sx, sp.sy, 18 * sp.scale, Math.max(5, 16 * sp.scale * Math.sin(cam.pitch)), 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Floor facing direction arrow (makes body orientation unmistakable!)
+      if (highlightRing) {
+        ctx.globalAlpha = 0.7;
+        ctx.strokeStyle = '#f4b942';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(sp.sx, sp.sy, 22 * sp.scale, Math.max(7, 20 * sp.scale * Math.sin(cam.pitch)), 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
       const fc = project3D(sk.floorCenter, w, h);
       const ff = project3D(sk.floorFront, w, h);
       ctx.globalAlpha = 0.65 * alpha;
@@ -625,7 +810,6 @@ window.SalsaApp = window.SalsaApp || {};
       ctx.lineTo(ff.sx, ff.sy);
       ctx.stroke();
 
-      // Glowing spin-trail arc around turning dancer!
       if (sk.spin) {
         ctx.globalAlpha = 0.9 * alpha;
         ctx.strokeStyle = '#f4b942';
@@ -661,9 +845,6 @@ window.SalsaApp = window.SalsaApp || {};
       ctx.restore();
     };
 
-    drawFloorIndicators(pose.l, skL, '#f05a3b', alphaL);
-    drawFloorIndicators(pose.f, skF, '#45c4c4', alphaF);
-
     // Depth-sorted 3D draw commands
     const items = [];
 
@@ -680,7 +861,7 @@ window.SalsaApp = window.SalsaApp || {};
             ctx.shadowBlur = 10;
           }
           ctx.strokeStyle = color;
-          ctx.lineWidth = Math.max(1.8, width * ((a.scale + b.scale) * 0.5));
+          ctx.lineWidth = Math.max(1.6, width * ((a.scale + b.scale) * 0.5));
           ctx.lineCap = 'round';
           ctx.beginPath();
           ctx.moveTo(a.sx, a.sy);
@@ -691,14 +872,14 @@ window.SalsaApp = window.SalsaApp || {};
       });
     };
 
-    const addShoe = (p, active, letter, strokeCol, alpha) => {
+    const addShoe = (p, active, letter, strokeCol, alpha, showLetter = true) => {
       const sp = project3D(p, w, h);
       items.push({
         depth: sp.depth - 2,
         draw: () => {
           ctx.save();
           ctx.globalAlpha = alpha;
-          const r = (active ? 7.2 : 5.6) * sp.scale;
+          const r = (active ? 7.0 : 5.4) * sp.scale;
           ctx.fillStyle = active ? '#f4b942' : '#251e26';
           ctx.strokeStyle = active ? '#fff' : strokeCol;
           ctx.lineWidth = active ? 2 : 1.5;
@@ -706,19 +887,21 @@ window.SalsaApp = window.SalsaApp || {};
           ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
-          ctx.fillStyle = active ? '#151215' : '#f7f3ee';
-          ctx.font = `700 ${Math.max(8, Math.round(8.5 * sp.scale))}px sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(letter, sp.sx, sp.sy + 0.5);
+          if (showLetter) {
+            ctx.fillStyle = active ? '#151215' : '#f7f3ee';
+            ctx.font = `700 ${Math.max(8, Math.round(8.5 * sp.scale))}px sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(letter, sp.sx, sp.sy + 0.5);
+          }
           ctx.restore();
         }
       });
     };
 
-    const addDancer = (sk, handL, handR, elLiftL, elLiftR, colors, alpha, roleLabel, isFollower, isHiL, isHiR) => {
-      addShoe(sk.footL, sk.lStep, 'L', colors.primary, alpha);
-      addShoe(sk.footR, sk.rStep, 'R', colors.primary, alpha);
+    const addDancer = (sk, handL, handR, elLiftL, elLiftR, colors, alpha, roleLabel, isFollower, isHiL, isHiR, showLabels) => {
+      addShoe(sk.footL, sk.lStep, 'L', colors.primary, alpha, showLabels);
+      addShoe(sk.footR, sk.rStep, 'R', colors.primary, alpha, showLabels);
 
       addSeg(sk.footL, sk.kneeL, colors.leg, 4.4, alpha);
       addSeg(sk.kneeL, sk.hipL, colors.leg, 5.2, alpha);
@@ -727,11 +910,9 @@ window.SalsaApp = window.SalsaApp || {};
 
       addSeg(sk.hipL, sk.hipR, colors.torso, 7.5, alpha);
       addSeg(sk.pelvis, sk.chest, colors.torso, 12.5, alpha);
-      // Bright front-chest marker so you see which side is the dancer's front during a spin!
       addSeg(sk.chest, sk.chestFront, '#fff', 3.4, alpha * 0.75);
       addSeg(sk.shL, sk.shR, colors.primary, 7.8, alpha);
 
-      // Arms (elbows lift high on overhead turns!)
       const elbowL = mid3D(sk.shL, handL, 0.5, (sk.shL.z + handL.z) * 0.5 + elLiftL);
       const elbowR = mid3D(sk.shR, handR, 0.5, (sk.shR.z + handR.z) * 0.5 + elLiftR);
       const colL = isHiL ? '#f4b942' : colors.arm;
@@ -741,7 +922,6 @@ window.SalsaApp = window.SalsaApp || {};
       addSeg(sk.shR, elbowR, colR, isHiR ? 4.8 : 4.2, alpha, isHiR);
       addSeg(elbowR, handR, colR, isHiR ? 4.4 : 3.8, alpha, isHiR);
 
-      // Head + prominent facing nose + back-of-head hair bun for Follower
       const spHead = project3D(sk.head, w, h);
       const spNose = project3D(sk.nose, w, h);
       const spBun = project3D(sk.hairBack, w, h);
@@ -750,23 +930,20 @@ window.SalsaApp = window.SalsaApp || {};
         draw: () => {
           ctx.save();
           ctx.globalAlpha = alpha;
-          // Follower hair bun on back of head (instant front/back cue!)
           if (isFollower) {
             ctx.fillStyle = '#2d8a8a';
             ctx.beginPath();
             ctx.arc(spBun.sx, spBun.sy, 4.2 * spHead.scale, 0, Math.PI * 2);
             ctx.fill();
           }
-          // Bright nose/visor arrow pointing forward
           ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = Math.max(2.4, 3 * spHead.scale);
+          ctx.lineWidth = Math.max(2.2, 3 * spHead.scale);
           ctx.lineCap = 'round';
           ctx.beginPath();
           ctx.moveTo(spHead.sx, spHead.sy);
           ctx.lineTo(spNose.sx, spNose.sy);
           ctx.stroke();
 
-          // Head sphere
           const hr = 8.5 * spHead.scale;
           ctx.fillStyle = colors.headFill;
           ctx.strokeStyle = colors.primary;
@@ -776,108 +953,127 @@ window.SalsaApp = window.SalsaApp || {};
           ctx.fill();
           ctx.stroke();
 
-          // Role + Spin badge above head
-          const tag = sk.spin === 'cw' ? `${roleLabel} ↻` : sk.spin === 'ccw' ? `${roleLabel} ↺` : roleLabel;
-          ctx.fillStyle = sk.spin ? '#f4b942' : colors.label;
-          ctx.font = '700 10.5px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText(tag, spHead.sx, spHead.sy - hr - 6);
+          if (showLabels) {
+            const tag = sk.spin === 'cw' ? `${roleLabel} ↻` : sk.spin === 'ccw' ? `${roleLabel} ↺` : roleLabel;
+            ctx.fillStyle = sk.spin ? '#f4b942' : colors.label;
+            ctx.font = '700 10.5px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(tag, spHead.sx, spHead.sy - hr - 6);
+          }
           ctx.restore();
         }
       });
     };
 
-    const isOverhead = pose.arm === 'raise-left' || pose.arm === 'hat-drape' || pose.arm === 'duck-under' || pose.arm === 'center-up';
+    // Render all couples (1 in solo mode, 4 in Rueda mode)
+    couples.forEach((c) => {
+      const skL = buildSkeleton(c.l, c.arm, true);
+      const skF = buildSkeleton(c.f, c.arm, false);
+      const skFHands = c.fForHands === c.f ? skF : buildSkeleton(c.fForHands, c.arm, false);
+      const hands = compute3DHands(skL, skFHands, c.l, c.fForHands, c.arm);
 
-    addDancer(
-      skL,
-      hands.lHandL,
-      hands.lHandR,
-      hands.elbowLiftL,
-      hands.elbowLiftR,
-      { primary: '#f05a3b', torso: '#9b3826', leg: '#7b2c1e', arm: '#ff8c73', headFill: '#2b1715', label: '#ffa591' },
-      alphaL,
-      'Leader',
-      false,
-      isOverhead || pose.arm === 'hammerlock',
-      pose.arm === 'hat-drape' || pose.arm === 'center-up'
-    );
+      const baseScaleAlpha = c.isPrimary ? 1.0 : 0.68;
+      const alphaL = (rolePref === 'follower' ? 0.30 : 1.0) * baseScaleAlpha;
+      const alphaF = (rolePref === 'leader' ? 0.30 : 1.0) * baseScaleAlpha;
+      const showLabels = !cam.ruedaMode || c.isPrimary;
 
-    addDancer(
-      skF,
-      hands.fHandL,
-      hands.fHandR,
-      hands.fElbowLiftL,
-      hands.fElbowLiftR,
-      { primary: '#45c4c4', torso: '#216e72', leg: '#195458', arm: '#6ae0e0', headFill: '#142b2d', label: '#6ae0e0' },
-      alphaF,
-      'Follower',
-      true,
-      pose.arm === 'hat-drape' || pose.arm === 'duck-under' || pose.arm === 'center-up' || pose.arm === 'hammerlock',
-      pose.arm === 'raise-left' || pose.arm === 'hat-drape' || pose.arm === 'center-up'
-    );
+      drawFloorIndicators(c.l, skL, '#f05a3b', alphaL, cam.ruedaMode && c.isPrimary);
+      drawFloorIndicators(c.f, skF, '#45c4c4', alphaF, cam.ruedaMode && c.isPrimary);
 
-    // Vertical height indicator line from overhead hands down to head so height is unmistakable!
-    if (hands.dropLine) {
-      const tPt = project3D(hands.dropLine.top, w, h);
-      const bPt = project3D(hands.dropLine.bottom, w, h);
-      items.push({
-        depth: tPt.depth + 3,
-        draw: () => {
-          ctx.save();
-          ctx.strokeStyle = 'rgba(244, 185, 66, 0.55)';
-          ctx.lineWidth = 1.5;
-          ctx.setLineDash([3, 3]);
-          ctx.beginPath();
-          ctx.moveTo(tPt.sx, tPt.sy);
-          ctx.lineTo(bPt.sx, bPt.sy);
-          ctx.stroke();
-          ctx.restore();
-        }
-      });
-    }
+      const isOverhead = c.arm === 'raise-left' || c.arm === 'hat-drape' || c.arm === 'duck-under' || c.arm === 'center-up';
 
-    // Overhead golden halo + "OVERHEAD" label
-    if (hands.halo) {
-      const sh = project3D(hands.halo, w, h);
-      items.push({
-        depth: sh.depth + 4,
-        draw: () => {
-          ctx.save();
-          ctx.fillStyle = 'rgba(244, 185, 66, 0.16)';
-          ctx.strokeStyle = '#f4b942';
-          ctx.lineWidth = 1.8;
-          ctx.setLineDash([4, 3]);
-          ctx.beginPath();
-          ctx.arc(sh.sx, sh.sy, hands.halo.r * sh.scale, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.fillStyle = '#f4b942';
-          ctx.font = '800 9px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText('↑ OVERHEAD', sh.sx, sh.sy - hands.halo.r * sh.scale - 5);
-          ctx.restore();
-        }
-      });
-    }
+      addDancer(
+        skL,
+        hands.lHandL,
+        hands.lHandR,
+        hands.elbowLiftL,
+        hands.elbowLiftR,
+        { primary: '#f05a3b', torso: '#9b3826', leg: '#7b2c1e', arm: '#ff8c73', headFill: '#2b1715', label: '#ffa591' },
+        alphaL,
+        cam.ruedaMode ? 'You (L)' : 'Leader',
+        false,
+        isOverhead || c.arm === 'hammerlock',
+        c.arm === 'hat-drape' || c.arm === 'center-up',
+        showLabels
+      );
 
-    // Connected hand dots
-    hands.joinedHands.forEach((hp) => {
-      const sp = project3D(hp, w, h);
-      items.push({
-        depth: sp.depth + 5,
-        draw: () => {
-          ctx.save();
-          ctx.fillStyle = hp.high ? '#f4b942' : '#fff';
-          ctx.strokeStyle = hp.high ? '#fff' : '#f4b942';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(sp.sx, sp.sy, (hp.high ? 5.6 : 4) * sp.scale, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.restore();
-        }
+      // For Follower hands, use her own slot's connected hands
+      const fHandsOwn = c.fForHands === c.f ? hands : compute3DHands(skL, skF, c.l, c.f, 'open');
+      addDancer(
+        skF,
+        fHandsOwn.fHandL,
+        fHandsOwn.fHandR,
+        fHandsOwn.fElbowLiftL,
+        fHandsOwn.fElbowLiftR,
+        { primary: '#45c4c4', torso: '#216e72', leg: '#195458', arm: '#6ae0e0', headFill: '#142b2d', label: '#6ae0e0' },
+        alphaF,
+        cam.ruedaMode ? 'Partner (F)' : 'Follower',
+        true,
+        c.arm === 'hat-drape' || c.arm === 'duck-under' || c.arm === 'center-up' || c.arm === 'hammerlock',
+        c.arm === 'raise-left' || c.arm === 'hat-drape' || c.arm === 'center-up',
+        showLabels
+      );
+
+      if (hands.dropLine && showLabels) {
+        const tPt = project3D(hands.dropLine.top, w, h);
+        const bPt = project3D(hands.dropLine.bottom, w, h);
+        items.push({
+          depth: tPt.depth + 3,
+          draw: () => {
+            ctx.save();
+            ctx.strokeStyle = 'rgba(244, 185, 66, 0.55)';
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath();
+            ctx.moveTo(tPt.sx, tPt.sy);
+            ctx.lineTo(bPt.sx, bPt.sy);
+            ctx.stroke();
+            ctx.restore();
+          }
+        });
+      }
+
+      if (hands.halo && showLabels) {
+        const sh = project3D(hands.halo, w, h);
+        items.push({
+          depth: sh.depth + 4,
+          draw: () => {
+            ctx.save();
+            ctx.fillStyle = 'rgba(244, 185, 66, 0.16)';
+            ctx.strokeStyle = '#f4b942';
+            ctx.lineWidth = 1.8;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.arc(sh.sx, sh.sy, hands.halo.r * sh.scale, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = '#f4b942';
+            ctx.font = '800 9px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('↑ OVERHEAD', sh.sx, sh.sy - hands.halo.r * sh.scale - 5);
+            ctx.restore();
+          }
+        });
+      }
+
+      hands.joinedHands.forEach((hp) => {
+        const sp = project3D(hp, w, h);
+        items.push({
+          depth: sp.depth + 5,
+          draw: () => {
+            ctx.save();
+            ctx.globalAlpha = baseScaleAlpha;
+            ctx.fillStyle = hp.high ? '#f4b942' : '#fff';
+            ctx.strokeStyle = hp.high ? '#fff' : '#f4b942';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(sp.sx, sp.sy, (hp.high ? 5.2 : 3.8) * sp.scale, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+          }
+        });
       });
     });
 
@@ -968,6 +1164,15 @@ window.SalsaApp = window.SalsaApp || {};
       });
     });
 
+    container.querySelectorAll('[data-fw-rueda]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        cam.ruedaMode = btn.getAttribute('data-fw-rueda') === '1';
+        container.querySelectorAll('[data-fw-rueda]').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
+      });
+    });
+
     const rotL = container.querySelector('[data-fw-rot="-1"]');
     const rotR = container.querySelector('[data-fw-rot="1"]');
     const flipBtn = container.querySelector('[data-fw-flip]');
@@ -998,6 +1203,7 @@ window.SalsaApp = window.SalsaApp || {};
     anim.targetFrame = frame;
     anim.currentPose = clonePose(frame);
     anim.lastBeat = activeBeat;
+    anim.activeBeat = activeBeat;
 
     const beatBadgeText =
       beat === 0
@@ -1014,9 +1220,13 @@ window.SalsaApp = window.SalsaApp || {};
         </div>
 
         <div class="fw-view-toolbar">
+          <div class="fw-view-toggle" role="group" aria-label="Couple or Rueda circle">
+            <button type="button" class="fw-tool-btn ${!cam.ruedaMode ? 'active' : ''}" data-fw-rueda="0">1 Couple</button>
+            <button type="button" class="fw-tool-btn ${cam.ruedaMode ? 'active' : ''}" data-fw-rueda="1">Rueda (4)</button>
+          </div>
           <div class="fw-view-toggle" role="group" aria-label="Camera perspective">
-            <button type="button" class="fw-tool-btn ${cam.viewMode === '3d' ? 'active' : ''}" data-fw-view="3d">3D View</button>
-            <button type="button" class="fw-tool-btn ${cam.viewMode === 'top' ? 'active' : ''}" data-fw-view="top">Top-Down</button>
+            <button type="button" class="fw-tool-btn ${cam.viewMode === '3d' ? 'active' : ''}" data-fw-view="3d">3D</button>
+            <button type="button" class="fw-tool-btn ${cam.viewMode === 'top' ? 'active' : ''}" data-fw-view="top">Top</button>
           </div>
           <div class="fw-rot-controls" role="group" aria-label="Rotate dancers">
             <button type="button" class="fw-tool-btn" data-fw-rot="-1" title="Rotate left 45°">↺</button>
@@ -1070,6 +1280,7 @@ window.SalsaApp = window.SalsaApp || {};
       anim.currentPose.f.a = frame.f.a;
     }
     anim.lastBeat = activeBeat;
+    anim.activeBeat = activeBeat;
 
     anim.fig = fig;
     anim.rolePref = rolePref;

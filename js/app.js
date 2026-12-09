@@ -180,6 +180,7 @@
           fig.translation,
           ...(fig.aliases || []),
           fig.summary,
+          meta.customSummary,
           meta.notes
         ]
           .join(' ')
@@ -229,6 +230,7 @@
         if (meta.notes) badges.push('<span class="meta-tag" title="Has personal notes">📝 Note</span>');
         if (meta.videoUrl) badges.push('<span class="meta-tag" title="Has saved video">🎬 Video</span>');
 
+        const displaySummary = meta.customSummary || fig.summary;
         return `
           <article class="figure-card status-${meta.status}" data-figure-id="${esc(fig.id)}">
             <div class="card-top">
@@ -243,7 +245,7 @@
                 title="Tap to cycle: Not enabled → Learning → Solid"
               >${statusLabel(meta.status)}</button>
             </div>
-            <p class="card-summary">${esc(fig.summary)}</p>
+            <p class="card-summary">${esc(displaySummary)}</p>
             <div class="card-meta-row">${badges.join('')}</div>
           </article>
         `;
@@ -334,7 +336,7 @@
         <button type="button" class="status-choice ${meta.status === 'solid' ? 'active-solid' : ''}" data-set-status="solid">✓ Solid</button>
       </div>
 
-      <p style="margin:0; font-size:0.9rem;">${esc(fig.summary)}</p>
+      <p id="detailSummaryText" style="margin:0; font-size:0.9rem;">${esc(meta.customSummary || fig.summary)}</p>
 
       <div class="detail-meta-chips">
         <span class="meta-tag">${esc(levelInfo.label)}</span>
@@ -398,6 +400,10 @@
           <input id="detailRenameInput" type="text" value="${esc(meta.customName)}" placeholder="${esc(fig.name)}" />
         </div>
         <div class="form-group">
+          <label class="field-label" for="detailSummaryInput">Custom Description (leave blank for default)</label>
+          <textarea id="detailSummaryInput" rows="2" placeholder="${esc(fig.summary)}">${esc(meta.customSummary || '')}</textarea>
+        </div>
+        <div class="form-group">
           <label class="field-label" for="detailNotesInput">Personal Notes</label>
           <textarea id="detailNotesInput" rows="3" placeholder="Hand cues, school variation, things to remember...">${esc(meta.notes)}</textarea>
         </div>
@@ -448,6 +454,20 @@
         const val = e.target.value.trim();
         storage.setUserMeta(fig.id, { customName: val });
         el.detailTitle.textContent = val || fig.name;
+        renderCatalog();
+      });
+    }
+
+    // Custom Description input
+    const summaryInput = document.getElementById('detailSummaryInput');
+    const summaryDisplay = document.getElementById('detailSummaryText');
+    if (summaryInput) {
+      summaryInput.addEventListener('input', (e) => {
+        const val = e.target.value.trim();
+        storage.setUserMeta(fig.id, { customSummary: val });
+        if (summaryDisplay) {
+          summaryDisplay.textContent = val || fig.summary;
+        }
         renderCatalog();
       });
     }
