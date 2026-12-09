@@ -927,7 +927,19 @@
   }
 
   function registerServiceWorker() {
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    if (!('serviceWorker' in navigator)) return;
+    const isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    if (isLocal) {
+      // Unregister SW on localhost so local previews always reflect the latest files immediately
+      navigator.serviceWorker.getRegistrations().then((regs) => {
+        regs.forEach((r) => r.unregister());
+      });
+      if ('caches' in window) {
+        caches.keys().then((keys) => keys.forEach((k) => caches.delete(k)));
+      }
+      return;
+    }
+    if (location.protocol === 'https:') {
       navigator.serviceWorker.register('./sw.js').catch((err) => {
         console.warn('SW registration skipped:', err);
       });
