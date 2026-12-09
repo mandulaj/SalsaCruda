@@ -1,6 +1,8 @@
-# Rueda Studio
+# SalsaCruda
 
-Mobile-first Cuban Salsa & Rueda de Casino figure catalog, personal tracker, and synced beat trainer. Zero build step — pure HTML, CSS, and JavaScript.
+Mobile-first Cuban Salsa & Rueda de Casino figure catalog, animated body & footwork trainer, flashcard quiz, and spoken Rueda caller. Zero build step — pure HTML, CSS, and JavaScript.
+
+Live at: **https://mandulaj.github.io/SalsaCruda/**
 
 ## Features (Stage 1)
 - **66 Cuban Salsa / Rueda de Casino figures** across 4 levels (Basics, Level 2 Core, Level 3 Intermediate, Group Calls), with literal translations, aliases, starting hand-holds, clickable prerequisites, and Leader/Follower `1-2-3` / `5-6-7` breakdowns.

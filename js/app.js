@@ -192,7 +192,7 @@
 
   function renderStats() {
     const stats = storage.getStats();
-    el.statsBadge.textContent = `${stats.enabled} / ${stats.total} enabled`;
+    el.statsBadge.textContent = `${stats.enabled} / ${stats.total}`;
     el.countAll.textContent = stats.total;
     el.countEnabled.textContent = stats.enabled;
     el.countLearning.textContent = stats.learning;
@@ -657,21 +657,90 @@
       });
     });
 
+    function setRole(role) {
+      storage.setPrefs({ role });
+      document.querySelectorAll('.role-btn').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-role') === role);
+      });
+      if (ui.activeFigureId && !el.detailModal.classList.contains('hidden')) {
+        openFigureDetail(ui.activeFigureId);
+      }
+      if (ui.mode === 'quiz') {
+        practice.renderQuiz(el.quizView);
+      }
+    }
+
     // Role switch
     document.querySelectorAll('.role-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const role = btn.getAttribute('data-role');
-        storage.setPrefs({ role });
-        document.querySelectorAll('.role-btn').forEach((b) => {
-          b.classList.toggle('active', b === btn);
-        });
-        if (ui.activeFigureId && !el.detailModal.classList.contains('hidden')) {
-          openFigureDetail(ui.activeFigureId);
-        }
-        if (ui.mode === 'quiz') {
-          practice.renderQuiz(el.quizView);
-        }
+        setRole(btn.getAttribute('data-role'));
       });
+    });
+
+    // Global keyboard shortcuts (Space = Play/Pause, Up/Down = Tempo, Left/Right or 1-8 = Beat step, B/L/F = Role)
+    document.addEventListener('keydown', (e) => {
+      const target = e.target;
+      const tag = target && target.tagName ? target.tagName.toUpperCase() : '';
+      const isTextInput =
+        (tag === 'INPUT' && target.type !== 'range' && target.type !== 'checkbox') ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        (target && target.isContentEditable);
+
+      if (e.key === 'Escape') {
+        ['detailModal', 'mixerModal', 'addFigureModal', 'backupModal'].forEach(closeModal);
+        return;
+      }
+
+      if (isTextInput || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        audio.toggle();
+        return;
+      }
+
+      const delta = e.shiftKey ? 1 : 5;
+      if (e.key === 'ArrowUp' || e.key === '+' || e.key === '=' || e.key === ']') {
+        e.preventDefault();
+        const nextBpm = Math.min(210, audio.bpm + delta);
+        audio.setBpm(nextBpm);
+        storage.setPrefs({ bpm: nextBpm });
+        return;
+      }
+      if (e.key === 'ArrowDown' || e.key === '-' || e.key === '[') {
+        e.preventDefault();
+        const nextBpm = Math.max(100, audio.bpm - delta);
+        audio.setBpm(nextBpm);
+        storage.setPrefs({ bpm: nextBpm });
+        return;
+      }
+
+      const detailOpen = ui.activeFigureId && !el.detailModal.classList.contains('hidden');
+      if (detailOpen && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+        e.preventDefault();
+        const cur = ui.manualBeat || ui.currentBeat || 1;
+        const next = e.key === 'ArrowRight' ? (cur % 8) + 1 : ((cur + 6) % 8) + 1;
+        ui.manualBeat = next;
+        syncBeatVisuals(next, ui.currentPhrase);
+        return;
+      }
+      if (detailOpen && /^[1-8]$/.test(e.key)) {
+        e.preventDefault();
+        const b = Number(e.key);
+        ui.manualBeat = b;
+        syncBeatVisuals(b, ui.currentPhrase);
+        return;
+      }
+
+      const lower = e.key.toLowerCase();
+      if (lower === 'b') {
+        setRole('both');
+      } else if (lower === 'l') {
+        setRole('leader');
+      } else if (lower === 'f') {
+        setRole('follower');
+      }
     });
 
     // Search
@@ -816,7 +885,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `rueda-studio-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `salsacruda-backup-${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -853,12 +922,6 @@
       backdrop.addEventListener('click', (e) => {
         if (e.target === backdrop) closeModal(backdrop.id);
       });
-    });
-
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        ['detailModal', 'mixerModal', 'addFigureModal', 'backupModal'].forEach(closeModal);
-      }
     });
   }
 

@@ -7,7 +7,7 @@
   <meta name="description" content="Cuban Salsa & Rueda de Casino figure catalog, personal tracker, and synced beat trainer." />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Rueda Studio · Salsa Figure Catalog & Beat Trainer</title>
+  <title>SalsaCruda · Cuban Salsa &amp; Rueda Trainer</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23f05a3b'/><text x='50' y='67' text-anchor='middle' font-size='56'>💃</text></svg>" />
   <link rel="stylesheet" href="styles.css" />
@@ -18,23 +18,15 @@
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">♪</span>
         <div>
-          <h1>Rueda Studio</h1>
+          <h1>SalsaCruda</h1>
           <p class="subtitle">Cuban Salsa &amp; Rueda de Casino</p>
         </div>
       </div>
       <div class="header-actions">
+        <div id="statsBadge" class="stats-badge">0 / 66</div>
         <button id="btnAddFigure" class="icon-btn primary-soft" title="Add custom figure" aria-label="Add custom figure">+ New</button>
         <button id="btnBackup" class="icon-btn" title="Backup &amp; Settings" aria-label="Backup and Settings">⚙</button>
       </div>
-    </div>
-
-    <div class="toolbar-row">
-      <div class="role-switch" role="group" aria-label="Dance role">
-        <button class="role-btn" data-role="both">Both</button>
-        <button class="role-btn" data-role="leader">Leader</button>
-        <button class="role-btn" data-role="follower">Follower</button>
-      </div>
-      <div id="statsBadge" class="stats-badge">0 / 66 enabled</div>
     </div>
 
     <nav class="mode-nav" aria-label="App modes">
@@ -96,28 +88,37 @@
     <section id="callerView" class="hidden" aria-live="polite"></section>
   </main>
 
-  <!-- Sticky Global Beat Bar -->
+  <!-- Sticky Global Beat Bar (always visible, even over open figure cards) -->
   <footer class="beat-dock" aria-label="Salsa Beat Trainer controls">
-    <button id="dockPlayBtn" class="dock-play-btn" aria-label="Play or pause salsa rhythm">
-      <span class="play-icon">▶</span>
-    </button>
-    <div class="dock-center">
-      <div class="beat-dots" id="dockBeatDots" aria-hidden="true">
-        <span class="b-dot step" data-beat="1">1</span>
-        <span class="b-dot step" data-beat="2">2</span>
-        <span class="b-dot step" data-beat="3">3</span>
-        <span class="b-dot rest" data-beat="4">·</span>
-        <span class="b-dot step" data-beat="5">5</span>
-        <span class="b-dot step" data-beat="6">6</span>
-        <span class="b-dot step" data-beat="7">7</span>
-        <span class="b-dot rest" data-beat="8">·</span>
+    <div class="dock-inner">
+      <div class="dock-top-row">
+        <button id="dockPlayBtn" class="dock-play-btn" title="Play / Pause (Space)" aria-label="Play or pause salsa rhythm">
+          <span class="play-icon">▶</span>
+        </button>
+        <div class="beat-dots" id="dockBeatDots" aria-hidden="true">
+          <span class="b-dot step" data-beat="1">1</span>
+          <span class="b-dot step" data-beat="2">2</span>
+          <span class="b-dot step" data-beat="3">3</span>
+          <span class="b-dot rest" data-beat="4">·</span>
+          <span class="b-dot step" data-beat="5">5</span>
+          <span class="b-dot step" data-beat="6">6</span>
+          <span class="b-dot step" data-beat="7">7</span>
+          <span class="b-dot rest" data-beat="8">·</span>
+        </div>
+        <button id="dockMixerBtn" class="dock-mixer-btn" title="Rhythm mixer &amp; shortcuts" aria-label="Open rhythm mixer">🥁</button>
       </div>
-      <div class="dock-tempo-row">
-        <input id="dockBpmSlider" type="range" min="100" max="210" step="1" value="155" aria-label="Tempo BPM" />
-        <span id="dockBpmLabel" class="bpm-label">155 BPM</span>
+      <div class="dock-bottom-row">
+        <div class="role-switch dock-role-switch" role="group" aria-label="Dance role">
+          <button class="role-btn" data-role="both" title="Both roles (B)">Both</button>
+          <button class="role-btn" data-role="leader" title="Leader (L)">Lead</button>
+          <button class="role-btn" data-role="follower" title="Follower (F)">Follow</button>
+        </div>
+        <div class="dock-tempo-row">
+          <input id="dockBpmSlider" type="range" min="100" max="210" step="1" value="155" aria-label="Tempo BPM" />
+          <span id="dockBpmLabel" class="bpm-label">155 BPM</span>
+        </div>
       </div>
     </div>
-    <button id="dockMixerBtn" class="dock-mixer-btn" title="Rhythm mixer" aria-label="Open rhythm mixer">🥁</button>
   </footer>
 
   <!-- Rhythm Mixer Popover Modal -->
@@ -151,6 +152,15 @@
             <button type="button" class="preset-btn" data-bpm="155">Class (155)</button>
             <button type="button" class="preset-btn" data-bpm="180">Social (180)</button>
             <button type="button" class="preset-btn" data-bpm="198">Fast (198)</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="field-label">Keyboard Shortcuts</label>
+          <div class="shortcut-list">
+            <span><kbd>Space</kbd> Play / Pause</span>
+            <span><kbd>↑</kbd> / <kbd>↓</kbd> Tempo ±5 BPM (<kbd>Shift</kbd> ±1)</span>
+            <span><kbd>←</kbd> / <kbd>→</kbd> or <kbd>1</kbd>–<kbd>8</kbd> Step beat</span>
+            <span><kbd>B</kbd> / <kbd>L</kbd> / <kbd>F</kbd> Both / Lead / Follow</span>
           </div>
         </div>
       </div>

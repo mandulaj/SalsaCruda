@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rueda-studio-v2';
+const CACHE_NAME = 'salsacruda-v3';
 const ASSETS = [
   './',
   './index.html',

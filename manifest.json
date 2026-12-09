@@ -1,7 +1,7 @@
 {
-  "name": "Rueda Studio · Salsa Figure Catalog & Beat Trainer",
-  "short_name": "Rueda Studio",
-  "description": "Cuban Salsa & Rueda de Casino figure catalog, personal tracker, and synced beat trainer.",
+  "name": "SalsaCruda · Cuban Salsa & Rueda Trainer",
+  "short_name": "SalsaCruda",
+  "description": "Cuban Salsa & Rueda de Casino figure catalog, animated body & footwork trainer, quiz, and spoken Rueda caller.",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#121012",

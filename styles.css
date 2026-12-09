@@ -22,7 +22,7 @@
   --radius-sm: 10px;
   --radius-md: 14px;
   --radius-lg: 20px;
-  --dock-height: 76px;
+  --dock-height: 98px;
 }
 
 * {
@@ -443,51 +443,69 @@ button, input, select, textarea {
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 30;
-  background: rgba(24, 20, 26, 0.96);
+  z-index: 70;
+  background: rgba(24, 20, 26, 0.97);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-top: 1px solid var(--border-strong);
-  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+}
+
+.dock-inner {
+  max-width: 760px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.dock-top-row {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 12px;
+  gap: 10px;
+}
+
+.dock-bottom-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .dock-play-btn {
-  width: 48px;
-  height: 48px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   border: none;
   background: var(--accent);
   color: #fff;
-  font-size: 1.15rem;
+  font-size: 1.05rem;
   display: grid;
   place-items: center;
   cursor: pointer;
   flex-shrink: 0;
-  box-shadow: 0 4px 16px rgba(240, 90, 59, 0.4);
+  box-shadow: 0 3px 12px rgba(240, 90, 59, 0.4);
 }
 
 .dock-play-btn.playing {
   background: var(--amber);
   color: #18141a;
-  box-shadow: 0 4px 16px rgba(244, 185, 66, 0.35);
-}
-
-.dock-center {
-  flex: 1;
-  max-width: 540px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  box-shadow: 0 3px 12px rgba(244, 185, 66, 0.35);
 }
 
 .beat-dots {
+  flex: 1;
   display: grid;
   grid-template-columns: repeat(8, 1fr);
   gap: 5px;
+}
+
+.dock-role-switch {
+  flex-shrink: 0;
+}
+
+.dock-role-switch .role-btn {
+  padding: 4px 8px;
+  font-size: 0.74rem;
 }
 
 .b-dot {
@@ -529,41 +547,71 @@ button, input, select, textarea {
 }
 
 .dock-tempo-row {
+  flex: 1;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
 }
 
 .dock-tempo-row input[type="range"] {
   flex: 1;
   accent-color: var(--accent);
   margin: 0;
+  min-width: 60px;
 }
 
 .bpm-label {
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 700;
   color: var(--text-muted);
-  min-width: 60px;
+  min-width: 56px;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
 .dock-mixer-btn {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
   border: 1px solid var(--border-strong);
   background: var(--surface-2);
-  font-size: 1.1rem;
+  font-size: 1rem;
   cursor: pointer;
   flex-shrink: 0;
+}
+
+.shortcut-list {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+kbd {
+  display: inline-block;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  padding: 1px 6px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 /* ==================== MODALS & DETAIL SHEET ==================== */
 .modal-backdrop {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: var(--dock-height);
   z-index: 50;
   background: rgba(8, 6, 10, 0.78);
   backdrop-filter: blur(4px);
@@ -576,14 +624,14 @@ button, input, select, textarea {
 @media (min-width: 640px) {
   .modal-backdrop {
     align-items: center;
-    padding: 20px;
+    padding: 16px;
   }
 }
 
 .modal-card {
   width: 100%;
   max-width: 640px;
-  max-height: 92vh;
+  max-height: calc(100vh - var(--dock-height) - 12px);
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
@@ -595,7 +643,7 @@ button, input, select, textarea {
 @media (min-width: 640px) {
   .modal-card {
     border-radius: var(--radius-lg);
-    max-height: 88vh;
+    max-height: calc(100vh - var(--dock-height) - 32px);
   }
 }
 
@@ -1513,4 +1561,89 @@ textarea:focus {
   gap: 6px;
   font-size: 0.78rem;
   color: var(--text-dim);
+}
+
+/* Upper body, head, arms & overhead halo in visualizer */
+.fw-shoulders {
+  fill-opacity: 0.62;
+  stroke-width: 1.5;
+}
+
+.fw-leader .fw-shoulders {
+  fill: #4f2620;
+  stroke: var(--accent);
+}
+
+.fw-follower .fw-shoulders {
+  fill: #1c3f43;
+  stroke: var(--teal);
+}
+
+.fw-head {
+  stroke-width: 1.6;
+}
+
+.fw-leader .fw-head {
+  fill: #2c1816;
+  stroke: #ff9c87;
+}
+
+.fw-follower .fw-head {
+  fill: #152b2d;
+  stroke: #85e0e0;
+}
+
+.fw-nose {
+  fill: #f7f3ee;
+  opacity: 0.85;
+}
+
+.fw-arm {
+  fill: none;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  opacity: 0.9;
+}
+
+.fw-arm-leader {
+  stroke: #ff8c73;
+}
+
+.fw-arm-follower {
+  stroke: #5ad4d4;
+}
+
+.fw-arm-overhead {
+  stroke: var(--amber) !important;
+  stroke-width: 3.8;
+}
+
+.fw-hand-dot {
+  fill: #fff;
+  stroke: var(--amber);
+  stroke-width: 1.8;
+}
+
+.fw-hand-high {
+  fill: var(--amber);
+  stroke: #fff;
+  stroke-width: 2;
+}
+
+.fw-halo {
+  fill: rgba(244, 185, 66, 0.14);
+  stroke: var(--amber);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.fw-arm-caption {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #e4d8cf;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 9px;
+  text-align: center;
 }
