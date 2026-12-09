@@ -1,0 +1,878 @@
+// Main UI Controller for Rueda Studio (Stages 1, 2 & 3)
+(function () {
+  const { audio, storage, footwork, practice, LEVELS, CATEGORIES, HAND_HOLDS } = window.SalsaApp;
+
+  const ui = {
+    mode: 'catalog',        // 'catalog' | 'quiz' | 'caller'
+    searchQuery: '',
+    statusFilter: 'all',    // 'all' | 'enabled' | 'learning' | 'solid'
+    levelFilter: 'all',     // 'all' | '1' | '2' | '3' | '4'
+    categoryFilter: 'all',
+    activeFigureId: null,
+    manualBeat: 0,
+    currentBeat: 0,
+    currentPhrase: 0
+  };
+
+  // DOM References
+  const el = {
+    catalogControls: document.getElementById('catalogControls'),
+    catalogView: document.getElementById('catalogView'),
+    quizView: document.getElementById('quizView'),
+    callerView: document.getElementById('callerView'),
+    catalogGrid: document.getElementById('catalogGrid'),
+    emptyState: document.getElementById('emptyState'),
+    searchInput: document.getElementById('searchInput'),
+    categoryFilter: document.getElementById('categoryFilter'),
+    statsBadge: document.getElementById('statsBadge'),
+    countAll: document.getElementById('countAll'),
+    countEnabled: document.getElementById('countEnabled'),
+    countLearning: document.getElementById('countLearning'),
+    countSolid: document.getElementById('countSolid'),
+    btnResetFilters: document.getElementById('btnResetFilters'),
+
+    // Dock & Audio
+    dockPlayBtn: document.getElementById('dockPlayBtn'),
+    dockBeatDots: document.getElementById('dockBeatDots'),
+    dockBpmSlider: document.getElementById('dockBpmSlider'),
+    dockBpmLabel: document.getElementById('dockBpmLabel'),
+    dockMixerBtn: document.getElementById('dockMixerBtn'),
+
+    // Mixer Modal
+    mixerModal: document.getElementById('mixerModal'),
+    claveToggle: document.getElementById('claveToggle'),
+    instClave: document.getElementById('instClave'),
+    instConga: document.getElementById('instConga'),
+    instCowbell: document.getElementById('instCowbell'),
+    instTick: document.getElementById('instTick'),
+
+    // Detail Modal
+    detailModal: document.getElementById('detailModal'),
+    detailTitle: document.getElementById('detailTitle'),
+    detailTranslation: document.getElementById('detailTranslation'),
+    detailBody: document.getElementById('detailBody'),
+
+    // Add Custom Figure Modal
+    btnAddFigure: document.getElementById('btnAddFigure'),
+    addFigureModal: document.getElementById('addFigureModal'),
+    addFigureForm: document.getElementById('addFigureForm'),
+
+    // Backup Modal
+    btnBackup: document.getElementById('btnBackup'),
+    backupModal: document.getElementById('backupModal'),
+    btnExportJson: document.getElementById('btnExportJson'),
+    inputImportJson: document.getElementById('inputImportJson'),
+    backupStatus: document.getElementById('backupStatus')
+  };
+
+  function esc(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function safeHttpUrl(url) {
+    const trimmed = String(url || '').trim();
+    if (!trimmed) return '';
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.href;
+      }
+    } catch (_) {
+      return '';
+    }
+    return '';
+  }
+
+  function parseStartSeconds(tVal) {
+    if (!tVal) return 0;
+    if (/^\d+$/.test(tVal)) return Number(tVal);
+    const match = tVal.match(/(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/i);
+    if (!match) return 0;
+    return (Number(match[1] || 0) * 3600) + (Number(match[2] || 0) * 60) + Number(match[3] || 0);
+  }
+
+  function buildVideoEmbedHtml(rawUrl) {
+    const href = safeHttpUrl(rawUrl);
+    if (!href) return '';
+    try {
+      const u = new URL(href);
+      const host = u.hostname.replace(/^www\./, '').toLowerCase();
+      let ytId = '';
+
+      if (host === 'youtu.be') {
+        ytId = u.pathname.slice(1).split('/')[0];
+      } else if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
+        if (u.pathname === '/watch') {
+          ytId = u.searchParams.get('v') || '';
+        } else if (u.pathname.startsWith('/shorts/')) {
+          ytId = u.pathname.split('/')[2] || '';
+        } else if (u.pathname.startsWith('/embed/')) {
+          ytId = u.pathname.split('/')[2] || '';
+        }
+      }
+
+      if (ytId && /^[a-zA-Z0-9_-]{6,15}$/.test(ytId)) {
+        const start = parseStartSeconds(u.searchParams.get('t') || u.searchParams.get('start'));
+        const embedSrc = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytId)}?rel=0${start > 0 ? `&start=${start}` : ''}`;
+        return `
+          <div class="video-embed-wrap">
+            <iframe
+              src="${embedSrc}"
+              title="Saved YouTube figure video"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowfullscreen
+              loading="lazy"
+            ></iframe>
+          </div>
+        `;
+      }
+
+      if (/\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(u.pathname)) {
+        return `
+          <div class="video-embed-wrap">
+            <video controls playsinline src="${esc(href)}"></video>
+          </div>
+        `;
+      }
+    } catch (_) {
+      return '';
+    }
+    return '';
+  }
+
+  function getFigureById(id) {
+    return storage.getAllFigures().find((f) => f.id === id) || null;
+  }
+
+  function getDisplayName(fig) {
+    const meta = storage.getUserMeta(fig.id);
+    return meta.customName ? meta.customName : fig.name;
+  }
+
+  function statusLabel(status) {
+    if (status === 'learning') return 'Learning';
+    if (status === 'solid') return '✓ Solid';
+    return '+ Enable';
+  }
+
+  // ==================== FILTERING & CATALOG RENDER ====================
+  function getFilteredFigures() {
+    const q = ui.searchQuery.trim().toLowerCase();
+    return storage.getAllFigures().filter((fig) => {
+      const meta = storage.getUserMeta(fig.id);
+
+      if (ui.statusFilter === 'enabled' && meta.status === 'none') return false;
+      if (ui.statusFilter === 'learning' && meta.status !== 'learning') return false;
+      if (ui.statusFilter === 'solid' && meta.status !== 'solid') return false;
+
+      if (ui.levelFilter !== 'all' && String(fig.level) !== ui.levelFilter) return false;
+      if (ui.categoryFilter !== 'all' && fig.category !== ui.categoryFilter) return false;
+
+      if (q) {
+        const haystack = [
+          fig.name,
+          meta.customName,
+          fig.translation,
+          ...(fig.aliases || []),
+          fig.summary,
+          meta.notes
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderStats() {
+    const stats = storage.getStats();
+    el.statsBadge.textContent = `${stats.enabled} / ${stats.total} enabled`;
+    el.countAll.textContent = stats.total;
+    el.countEnabled.textContent = stats.enabled;
+    el.countLearning.textContent = stats.learning;
+    el.countSolid.textContent = stats.solid;
+  }
+
+  function renderCatalog() {
+    renderStats();
+    const list = getFilteredFigures();
+
+    if (list.length === 0) {
+      el.catalogGrid.innerHTML = '';
+      el.emptyState.classList.remove('hidden');
+      return;
+    }
+
+    el.emptyState.classList.add('hidden');
+    const html = list
+      .map((fig) => {
+        const meta = storage.getUserMeta(fig.id);
+        const displayName = meta.customName || fig.name;
+        const origHtml = meta.customName
+          ? ` <span class="card-orig-name">(${esc(fig.name)})</span>`
+          : '';
+        const levelInfo = LEVELS[fig.level] || { short: `L${fig.level}` };
+        const handLabel = HAND_HOLDS[fig.handHold] || fig.handHold;
+
+        const badges = [
+          `<span class="meta-tag">${esc(levelInfo.short)}</span>`,
+          `<span class="meta-tag">${fig.counts} cts</span>`,
+          `<span class="meta-tag">${esc(handLabel)}</span>`
+        ];
+        if (fig.isCustom) badges.push('<span class="meta-tag accent-tag">Custom</span>');
+        if (meta.notes) badges.push('<span class="meta-tag" title="Has personal notes">📝 Note</span>');
+        if (meta.videoUrl) badges.push('<span class="meta-tag" title="Has saved video">🎬 Video</span>');
+
+        return `
+          <article class="figure-card status-${meta.status}" data-figure-id="${esc(fig.id)}">
+            <div class="card-top">
+              <div class="card-title-wrap">
+                <h2 class="card-title">${esc(displayName)}${origHtml}</h2>
+                ${fig.translation ? `<p class="card-translation">“${esc(fig.translation)}”</p>` : ''}
+              </div>
+              <button
+                type="button"
+                class="status-pill-btn ${meta.status}"
+                data-cycle-status="${esc(fig.id)}"
+                title="Tap to cycle: Not enabled → Learning → Solid"
+              >${statusLabel(meta.status)}</button>
+            </div>
+            <p class="card-summary">${esc(fig.summary)}</p>
+            <div class="card-meta-row">${badges.join('')}</div>
+          </article>
+        `;
+      })
+      .join('');
+
+    el.catalogGrid.innerHTML = html;
+  }
+
+  // ==================== DETAIL SHEET & BEAT TRAINER ====================
+  function openFigureDetail(id) {
+    const fig = getFigureById(id);
+    if (!fig) return;
+    ui.activeFigureId = id;
+
+    const meta = storage.getUserMeta(id);
+    const prefs = storage.getPrefs();
+    const displayName = meta.customName || fig.name;
+    const levelInfo = LEVELS[fig.level] || { label: `Level ${fig.level}` };
+    const catLabel = CATEGORIES[fig.category] || fig.category;
+    const handLabel = HAND_HOLDS[fig.handHold] || fig.handHold;
+
+    el.detailTitle.textContent = displayName;
+    const aliasText = fig.aliases && fig.aliases.length ? ` · Also: ${fig.aliases.join(', ')}` : '';
+    el.detailTranslation.textContent =
+      (fig.translation ? `“${fig.translation}”` : '') +
+      (meta.customName ? ` · Catalog name: ${fig.name}` : '') +
+      aliasText;
+
+    // Prerequisites chips
+    const prereqsHtml = (fig.buildsOn || [])
+      .map((pid) => {
+        const pf = getFigureById(pid);
+        if (!pf) return '';
+        return `<button type="button" class="prereq-chip" data-open-figure="${esc(pf.id)}">↳ ${esc(getDisplayName(pf))}</button>`;
+      })
+      .filter(Boolean)
+      .join('');
+
+    // Step-by-step bars
+    const role = prefs.role;
+    const stepsHtml = (fig.steps || [])
+      .map((bar, barIdx) => {
+        const showBarHeader = fig.steps.length > 1;
+        const renderRoles = (half) => {
+          const lines = [];
+          if (role === 'both' || role === 'leader') {
+            lines.push(`<p class="role-line"><span class="role-tag leader">Leader</span>${esc(half.leader)}</p>`);
+          }
+          if (role === 'both' || role === 'follower') {
+            lines.push(`<p class="role-line"><span class="role-tag follower">Follower</span>${esc(half.follower)}</p>`);
+          }
+          return lines.join('');
+        };
+
+        return `
+          <div class="step-bar-block">
+            ${showBarHeader ? `<div class="bar-label">Bar ${barIdx + 1} of ${fig.steps.length}</div>` : ''}
+            <div class="step-half" data-step-bar="${barIdx}" data-step-half="1">
+              <div class="step-half-head">
+                <span class="count-badge">1 · 2 · 3</span>
+                <span class="step-cue">${esc(bar.c123.cue)}</span>
+              </div>
+              ${renderRoles(bar.c123)}
+            </div>
+            <div class="step-half" data-step-bar="${barIdx}" data-step-half="2">
+              <div class="step-half-head">
+                <span class="count-badge">5 · 6 · 7</span>
+                <span class="step-cue">${esc(bar.c567.cue)}</span>
+              </div>
+              ${renderRoles(bar.c567)}
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const ytQuery = encodeURIComponent(`salsa cubana rueda ${fig.name}`);
+    const ytUrl = `https://www.youtube.com/results?search_query=${ytQuery}`;
+    const savedVideoHref = safeHttpUrl(meta.videoUrl);
+    const embedHtml = buildVideoEmbedHtml(meta.videoUrl);
+    ui.manualBeat = 0;
+
+    el.detailBody.innerHTML = `
+      <div class="detail-status-bar" role="group" aria-label="Learning status">
+        <button type="button" class="status-choice ${meta.status === 'none' ? 'active-none' : ''}" data-set-status="none">Not Yet</button>
+        <button type="button" class="status-choice ${meta.status === 'learning' ? 'active-learning' : ''}" data-set-status="learning">Learning</button>
+        <button type="button" class="status-choice ${meta.status === 'solid' ? 'active-solid' : ''}" data-set-status="solid">✓ Solid</button>
+      </div>
+
+      <p style="margin:0; font-size:0.9rem;">${esc(fig.summary)}</p>
+
+      <div class="detail-meta-chips">
+        <span class="meta-tag">${esc(levelInfo.label)}</span>
+        <span class="meta-tag">${esc(catLabel)}</span>
+        <span class="meta-tag">Hold: ${esc(handLabel)}</span>
+        <span class="meta-tag">${fig.counts} counts</span>
+      </div>
+
+      ${prereqsHtml ? `<div class="prereq-row"><span class="prereq-label">Builds on:</span>${prereqsHtml}</div>` : ''}
+
+      <section class="trainer-box">
+        <div class="trainer-header">
+          <span class="trainer-title">Beat Trainer · ${audio.bpm} BPM</span>
+          <div class="trainer-controls">
+            <button type="button" id="detailPlayBtn" class="trainer-play-btn ${audio.isPlaying ? 'playing' : ''}">
+              ${audio.isPlaying ? '⏸ Pause Beat' : '▶ Play Beat'}
+            </button>
+          </div>
+        </div>
+        <div id="detailFootworkContainer">
+          ${footwork.renderHtml(fig, ui.currentBeat, ui.currentPhrase, prefs.role)}
+        </div>
+        <div class="trainer-beats" id="detailBeatDots">
+          <span class="b-dot step" data-beat="1">1</span>
+          <span class="b-dot step" data-beat="2">2</span>
+          <span class="b-dot step" data-beat="3">3</span>
+          <span class="b-dot rest" data-beat="4">4</span>
+          <span class="b-dot step" data-beat="5">5</span>
+          <span class="b-dot step" data-beat="6">6</span>
+          <span class="b-dot step" data-beat="7">7</span>
+          <span class="b-dot rest" data-beat="8">8</span>
+        </div>
+        ${stepsHtml}
+        ${fig.tip ? `<div class="tip-box"><strong>Tip:</strong> ${esc(fig.tip)}</div>` : ''}
+      </section>
+
+      <section class="section-card">
+        <h3>Video Reference</h3>
+        <div id="detailVideoEmbed">${embedHtml}</div>
+        <div class="video-btn-row">
+          <a class="btn secondary" href="${ytUrl}" target="_blank" rel="noopener noreferrer">🔍 Search YouTube</a>
+          <a
+            id="openSavedVideoBtn"
+            class="btn primary ${savedVideoHref ? '' : 'hidden'}"
+            href="${esc(savedVideoHref || '#')}"
+            target="_blank"
+            rel="noopener noreferrer"
+          >↗ Open Link</a>
+        </div>
+        <div class="form-group">
+          <label class="field-label" for="detailVideoInput">Paste a YouTube URL to embed right here (saved in JSON backup)</label>
+          <input id="detailVideoInput" type="url" value="${esc(meta.videoUrl)}" placeholder="https://youtube.com/watch?v=... or youtu.be/..." />
+          <p class="video-hint">Supports YouTube links, Shorts, timestamps (?t=30s), or direct .mp4 links.</p>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h3>Personalize for Your School</h3>
+        <div class="form-group">
+          <label class="field-label" for="detailRenameInput">Custom Name (what your teacher calls it)</label>
+          <input id="detailRenameInput" type="text" value="${esc(meta.customName)}" placeholder="${esc(fig.name)}" />
+        </div>
+        <div class="form-group">
+          <label class="field-label" for="detailNotesInput">Personal Notes</label>
+          <textarea id="detailNotesInput" rows="3" placeholder="Hand cues, school variation, things to remember...">${esc(meta.notes)}</textarea>
+        </div>
+        ${
+          fig.isCustom
+            ? `<button type="button" id="btnDeleteCustom" class="btn danger">Delete Custom Figure</button>`
+            : ''
+        }
+      </section>
+    `;
+
+    openModal('detailModal');
+    syncBeatVisuals(ui.currentBeat, ui.currentPhrase);
+    wireDetailEvents(fig);
+  }
+
+  function wireDetailEvents(fig) {
+    // Status buttons
+    el.detailBody.querySelectorAll('[data-set-status]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextStatus = btn.getAttribute('data-set-status');
+        storage.setUserMeta(fig.id, { status: nextStatus });
+        renderCatalog();
+        openFigureDetail(fig.id);
+      });
+    });
+
+    // Prerequisite links
+    el.detailBody.querySelectorAll('[data-open-figure]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetId = btn.getAttribute('data-open-figure');
+        openFigureDetail(targetId);
+      });
+    });
+
+    // Play/Pause inside detail sheet
+    const playBtn = document.getElementById('detailPlayBtn');
+    if (playBtn) {
+      playBtn.addEventListener('click', () => {
+        if (!audio.isPlaying) {
+          audio.resetPhrase();
+          audio.start();
+        } else {
+          audio.stop();
+        }
+      });
+    }
+
+    // Rename input
+    const renameInput = document.getElementById('detailRenameInput');
+    if (renameInput) {
+      renameInput.addEventListener('input', (e) => {
+        const val = e.target.value.trim();
+        storage.setUserMeta(fig.id, { customName: val });
+        el.detailTitle.textContent = val || fig.name;
+        renderCatalog();
+      });
+    }
+
+    // Notes input
+    const notesInput = document.getElementById('detailNotesInput');
+    if (notesInput) {
+      notesInput.addEventListener('input', (e) => {
+        storage.setUserMeta(fig.id, { notes: e.target.value });
+        renderCatalog();
+      });
+    }
+
+    // Video URL input (with live inline YouTube/video embed)
+    const videoInput = document.getElementById('detailVideoInput');
+    const openVideoBtn = document.getElementById('openSavedVideoBtn');
+    const videoEmbedEl = document.getElementById('detailVideoEmbed');
+    if (videoInput && openVideoBtn) {
+      videoInput.addEventListener('input', (e) => {
+        const val = e.target.value.trim();
+        storage.setUserMeta(fig.id, { videoUrl: val });
+        const href = safeHttpUrl(val);
+        if (href) {
+          openVideoBtn.href = href;
+          openVideoBtn.classList.remove('hidden');
+        } else {
+          openVideoBtn.classList.add('hidden');
+        }
+        if (videoEmbedEl) {
+          videoEmbedEl.innerHTML = buildVideoEmbedHtml(val);
+        }
+        renderCatalog();
+      });
+    }
+
+    // Footwork manual beat scrubber delegation
+    const fwContainer = document.getElementById('detailFootworkContainer');
+    if (fwContainer) {
+      fwContainer.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-fw-beat]');
+        if (!btn) return;
+        const b = Number(btn.getAttribute('data-fw-beat'));
+        ui.manualBeat = b;
+        syncBeatVisuals(b, ui.currentPhrase);
+      });
+    }
+
+    // Delete custom figure
+    const delBtn = document.getElementById('btnDeleteCustom');
+    if (delBtn) {
+      delBtn.addEventListener('click', () => {
+        if (confirm(`Delete custom figure "${fig.name}"?`)) {
+          storage.deleteCustomFigure(fig.id);
+          closeModal('detailModal');
+          renderCatalog();
+        }
+      });
+    }
+  }
+
+  // ==================== AUDIO & BEAT VISUAL SYNC ====================
+  function syncBeatVisuals(beat, phraseIndex) {
+    ui.currentBeat = beat;
+    ui.currentPhrase = phraseIndex;
+
+    const updateDots = (container) => {
+      if (!container) return;
+      container.querySelectorAll('.b-dot').forEach((dot) => {
+        const b = Number(dot.getAttribute('data-beat'));
+        dot.classList.toggle('active', b === beat);
+        dot.classList.toggle('accent-one', b === beat && (b === 1 || b === 5));
+      });
+    };
+
+    updateDots(el.dockBeatDots);
+    updateDots(document.getElementById('detailBeatDots'));
+
+    // Highlight active half-bar & update SVG footwork in open detail modal
+    if (ui.activeFigureId && !el.detailModal.classList.contains('hidden')) {
+      const fig = getFigureById(ui.activeFigureId);
+      const effectiveBeat = beat > 0 ? beat : ui.manualBeat;
+      const numBars = fig && fig.steps ? fig.steps.length : 1;
+      const activeBar = effectiveBeat > 0 ? phraseIndex % numBars : -1;
+      const activeHalf = effectiveBeat >= 1 && effectiveBeat <= 4 ? 1 : effectiveBeat >= 5 && effectiveBeat <= 8 ? 2 : -1;
+
+      el.detailBody.querySelectorAll('.step-half').forEach((node) => {
+        const bIdx = Number(node.getAttribute('data-step-bar'));
+        const hIdx = Number(node.getAttribute('data-step-half'));
+        node.classList.toggle('active-step', bIdx === activeBar && hIdx === activeHalf);
+      });
+
+      const fwContainer = document.getElementById('detailFootworkContainer');
+      if (fwContainer && fig) {
+        footwork.updateDom(fwContainer, fig, effectiveBeat, phraseIndex, storage.getPrefs().role);
+      }
+    }
+
+    // Forward beat to Rueda Caller if active
+    if (ui.mode === 'caller' || practice.isCallerActive()) {
+      practice.handleCallerBeat(beat, el.callerView);
+    }
+  }
+
+  function syncAudioControls() {
+    el.dockPlayBtn.classList.toggle('playing', audio.isPlaying);
+    el.dockPlayBtn.innerHTML = audio.isPlaying
+      ? '<span class="play-icon">⏸</span>'
+      : '<span class="play-icon">▶</span>';
+    el.dockBpmSlider.value = audio.bpm;
+    el.dockBpmLabel.textContent = `${audio.bpm} BPM`;
+
+    const detailPlayBtn = document.getElementById('detailPlayBtn');
+    if (detailPlayBtn) {
+      detailPlayBtn.classList.toggle('playing', audio.isPlaying);
+      detailPlayBtn.textContent = audio.isPlaying ? '⏸ Pause Beat' : '▶ Play Beat';
+    }
+    const trainerTitle = el.detailBody.querySelector('.trainer-title');
+    if (trainerTitle) {
+      trainerTitle.textContent = `Beat Trainer · ${audio.bpm} BPM`;
+    }
+  }
+
+  // ==================== MODALS ====================
+  function openModal(id) {
+    const modal = document.getElementById(id);
+    if (modal) modal.classList.remove('hidden');
+  }
+
+  function closeModal(id) {
+    const modal = document.getElementById(id);
+    if (modal) modal.classList.add('hidden');
+    if (id === 'detailModal') ui.activeFigureId = null;
+  }
+
+  // ==================== MODE SWITCHING ====================
+  function setMode(mode) {
+    ui.mode = mode;
+    document.querySelectorAll('.mode-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-mode') === mode);
+    });
+
+    el.catalogControls.classList.toggle('hidden', mode !== 'catalog');
+    el.catalogView.classList.toggle('hidden', mode !== 'catalog');
+    el.quizView.classList.toggle('hidden', mode !== 'quiz');
+    el.callerView.classList.toggle('hidden', mode !== 'caller');
+
+    if (mode !== 'caller' && practice.isCallerActive()) {
+      practice.stopCaller(el.callerView);
+    }
+
+    if (mode === 'catalog') {
+      renderCatalog();
+    } else if (mode === 'quiz') {
+      practice.renderQuiz(el.quizView);
+    } else if (mode === 'caller') {
+      practice.renderCaller(el.callerView);
+    }
+  }
+
+  window.SalsaApp.onStatsChanged = () => {
+    renderStats();
+  };
+
+  // ==================== INITIALIZATION ====================
+  function initPrefs() {
+    const prefs = storage.getPrefs();
+    audio.setBpm(prefs.bpm);
+    audio.setClave(prefs.clave);
+    Object.entries(prefs.instruments).forEach(([k, v]) => audio.setInstrument(k, v));
+
+    // Role buttons
+    document.querySelectorAll('.role-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-role') === prefs.role);
+    });
+
+    // Mixer UI
+    el.claveToggle.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-clave') === prefs.clave);
+    });
+    el.instClave.checked = prefs.instruments.clave;
+    el.instConga.checked = prefs.instruments.conga;
+    el.instCowbell.checked = prefs.instruments.cowbell;
+    el.instTick.checked = prefs.instruments.tick;
+
+    syncAudioControls();
+  }
+
+  function bindEvents() {
+    // Audio listener
+    audio.subscribe((ev) => {
+      if (ev.type === 'beat') {
+        syncBeatVisuals(ev.beat, ev.phraseIndex);
+      } else if (ev.type === 'state') {
+        syncAudioControls();
+      }
+    });
+
+    // Mode tabs
+    document.querySelectorAll('.mode-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setMode(btn.getAttribute('data-mode'));
+      });
+    });
+
+    // Role switch
+    document.querySelectorAll('.role-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const role = btn.getAttribute('data-role');
+        storage.setPrefs({ role });
+        document.querySelectorAll('.role-btn').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
+        if (ui.activeFigureId && !el.detailModal.classList.contains('hidden')) {
+          openFigureDetail(ui.activeFigureId);
+        }
+        if (ui.mode === 'quiz') {
+          practice.renderQuiz(el.quizView);
+        }
+      });
+    });
+
+    // Search
+    el.searchInput.addEventListener('input', (e) => {
+      ui.searchQuery = e.target.value;
+      renderCatalog();
+    });
+
+    // Status tabs
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.statusFilter = btn.getAttribute('data-status-filter');
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        renderCatalog();
+      });
+    });
+
+    // Level chips
+    document.querySelectorAll('#levelFilters .filter-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.levelFilter = btn.getAttribute('data-level');
+        document.querySelectorAll('#levelFilters .filter-chip').forEach((b) => b.classList.toggle('active', b === btn));
+        renderCatalog();
+      });
+    });
+
+    // Category select
+    el.categoryFilter.addEventListener('change', (e) => {
+      ui.categoryFilter = e.target.value;
+      renderCatalog();
+    });
+
+    // Reset filters
+    el.btnResetFilters.addEventListener('click', () => {
+      ui.searchQuery = '';
+      ui.statusFilter = 'all';
+      ui.levelFilter = 'all';
+      ui.categoryFilter = 'all';
+      el.searchInput.value = '';
+      el.categoryFilter.value = 'all';
+      document.querySelectorAll('.tab-btn').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-status-filter') === 'all');
+      });
+      document.querySelectorAll('#levelFilters .filter-chip').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-level') === 'all');
+      });
+      renderCatalog();
+    });
+
+    // Catalog grid delegation (status cycle vs open detail)
+    el.catalogGrid.addEventListener('click', (e) => {
+      const statusBtn = e.target.closest('[data-cycle-status]');
+      if (statusBtn) {
+        e.stopPropagation();
+        const id = statusBtn.getAttribute('data-cycle-status');
+        storage.cycleStatus(id);
+        renderCatalog();
+        return;
+      }
+      const card = e.target.closest('[data-figure-id]');
+      if (card) {
+        openFigureDetail(card.getAttribute('data-figure-id'));
+      }
+    });
+
+    // Dock Beat Controls
+    el.dockPlayBtn.addEventListener('click', () => audio.toggle());
+
+    el.dockBpmSlider.addEventListener('input', (e) => {
+      const bpm = Number(e.target.value);
+      audio.setBpm(bpm);
+      storage.setPrefs({ bpm });
+    });
+
+    el.dockMixerBtn.addEventListener('click', () => openModal('mixerModal'));
+
+    // Mixer controls
+    el.claveToggle.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-clave]');
+      if (!btn) return;
+      const clave = btn.getAttribute('data-clave');
+      audio.setClave(clave);
+      storage.setPrefs({ clave });
+      el.claveToggle.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+
+    const bindInst = (checkbox, name) => {
+      checkbox.addEventListener('change', () => {
+        audio.setInstrument(name, checkbox.checked);
+        storage.setPrefs({ instruments: { [name]: checkbox.checked } });
+      });
+    };
+    bindInst(el.instClave, 'clave');
+    bindInst(el.instConga, 'conga');
+    bindInst(el.instCowbell, 'cowbell');
+    bindInst(el.instTick, 'tick');
+
+    el.mixerModal.querySelectorAll('[data-bpm]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const bpm = Number(btn.getAttribute('data-bpm'));
+        audio.setBpm(bpm);
+        storage.setPrefs({ bpm });
+      });
+    });
+
+    // Add Custom Figure
+    el.btnAddFigure.addEventListener('click', () => openModal('addFigureModal'));
+    el.addFigureForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = document.getElementById('newFigName').value.trim();
+      if (!name) return;
+
+      const created = storage.addCustomFigure({
+        name,
+        translation: document.getElementById('newFigTranslation').value,
+        level: document.getElementById('newFigLevel').value,
+        category: document.getElementById('newFigCategory').value,
+        handHold: document.getElementById('newFigHandHold').value,
+        summary: document.getElementById('newFigSummary').value,
+        c123Leader: document.getElementById('newFig123L').value,
+        c123Follower: document.getElementById('newFig123F').value,
+        c567Leader: document.getElementById('newFig567L').value,
+        c567Follower: document.getElementById('newFig567F').value,
+        videoUrl: document.getElementById('newFigVideo').value
+      });
+
+      el.addFigureForm.reset();
+      closeModal('addFigureModal');
+      renderCatalog();
+      openFigureDetail(created.id);
+    });
+
+    // Backup / Export / Import
+    el.btnBackup.addEventListener('click', () => {
+      el.backupStatus.textContent = '';
+      openModal('backupModal');
+    });
+
+    el.btnExportJson.addEventListener('click', () => {
+      const json = storage.exportJson();
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `rueda-studio-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      el.backupStatus.textContent = 'Backup downloaded!';
+    });
+
+    el.inputImportJson.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          storage.importJson(String(reader.result || ''));
+          initPrefs();
+          renderCatalog();
+          el.backupStatus.style.color = 'var(--green)';
+          el.backupStatus.textContent = 'Backup imported successfully!';
+        } catch (err) {
+          el.backupStatus.style.color = '#fca5a5';
+          el.backupStatus.textContent = 'Import failed: ' + err.message;
+        }
+        el.inputImportJson.value = '';
+      };
+      reader.readAsText(file);
+    });
+
+    // Modal close buttons & backdrop click & Escape key
+    document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+      btn.addEventListener('click', () => closeModal(btn.getAttribute('data-close-modal')));
+    });
+
+    document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) closeModal(backdrop.id);
+      });
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        ['detailModal', 'mixerModal', 'addFigureModal', 'backupModal'].forEach(closeModal);
+      }
+    });
+  }
+
+  function registerServiceWorker() {
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      navigator.serviceWorker.register('./sw.js').catch((err) => {
+        console.warn('SW registration skipped:', err);
+      });
+    }
+  }
+
+  // Boot
+  initPrefs();
+  bindEvents();
+  renderCatalog();
+  registerServiceWorker();
+})();

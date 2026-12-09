@@ -1,0 +1,219 @@
+// LocalStorage persistence for My Figures, custom renames/notes/links, custom figures, and preferences
+window.SalsaApp = window.SalsaApp || {};
+
+(function () {
+  const STORAGE_KEY = 'salsa_rueda_trainer_v1';
+
+  const DEFAULT_STATE = {
+    version: 1,
+    // Map of figureId -> { status: 'none'|'learning'|'solid', customName: '', notes: '', videoUrl: '' }
+    userFigures: {},
+    // User-created custom figures (same shape as catalog figures + isCustom: true)
+    customFigures: [],
+    prefs: {
+      role: 'both',      // 'both' | 'leader' | 'follower'
+      bpm: 155,
+      clave: '2-3',      // '2-3' | '3-2'
+      instruments: {
+        clave: true,
+        conga: true,
+        cowbell: true,
+        tick: false
+      }
+    }
+  };
+
+  function clone(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return clone(DEFAULT_STATE);
+      const parsed = JSON.parse(raw);
+      return {
+        version: 1,
+        userFigures: parsed.userFigures && typeof parsed.userFigures === 'object' ? parsed.userFigures : {},
+        customFigures: Array.isArray(parsed.customFigures) ? parsed.customFigures : [],
+        prefs: {
+          ...DEFAULT_STATE.prefs,
+          ...(parsed.prefs || {}),
+          instruments: {
+            ...DEFAULT_STATE.prefs.instruments,
+            ...((parsed.prefs && parsed.prefs.instruments) || {})
+          }
+        }
+      };
+    } catch (err) {
+      console.warn('Could not load saved state, using defaults:', err);
+      return clone(DEFAULT_STATE);
+    }
+  }
+
+  let state = load();
+
+  function save() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (err) {
+      console.warn('Could not save state:', err);
+    }
+  }
+
+  function getUserMeta(id) {
+    return state.userFigures[id] || { status: 'none', customName: '', notes: '', videoUrl: '' };
+  }
+
+  function setUserMeta(id, patch) {
+    const prev = getUserMeta(id);
+    const next = { ...prev, ...patch };
+    if (
+      next.status === 'none' &&
+      !next.customName &&
+      !next.notes &&
+      !next.videoUrl
+    ) {
+      delete state.userFigures[id];
+    } else {
+      state.userFigures[id] = next;
+    }
+    save();
+    return next;
+  }
+
+  function cycleStatus(id) {
+    const current = getUserMeta(id).status;
+    const order = ['none', 'learning', 'solid'];
+    const nextStatus = order[(order.indexOf(current) + 1) % order.length];
+    return setUserMeta(id, { status: nextStatus });
+  }
+
+  function getPrefs() {
+    return state.prefs;
+  }
+
+  function setPrefs(patch) {
+    state.prefs = {
+      ...state.prefs,
+      ...patch,
+      instruments: {
+        ...state.prefs.instruments,
+        ...(patch.instruments || {})
+      }
+    };
+    save();
+    return state.prefs;
+  }
+
+  function getAllFigures() {
+    const builtIn = window.SalsaApp.FIGURES || [];
+    return [...state.customFigures, ...builtIn];
+  }
+
+  function addCustomFigure(fig) {
+    const slug =
+      'custom-' +
+      Date.now().toString(36) +
+      '-' +
+      (fig.name || 'figure').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 20);
+
+    const newFig = {
+      id: slug,
+      name: fig.name.trim(),
+      aliases: fig.aliases || [],
+      translation: (fig.translation || '').trim(),
+      level: Number(fig.level) || 2,
+      category: fig.category || 'turns',
+      handHold: fig.handHold || 'open',
+      counts: 8,
+      buildsOn: [],
+      summary: (fig.summary || '').trim() || 'Custom figure added from class.',
+      steps: [
+        {
+          c123: {
+            cue: (fig.c123Cue || 'Counts 1-2-3').trim(),
+            leader: (fig.c123Leader || '1-2-3: Leader step').trim(),
+            follower: (fig.c123Follower || '1-2-3: Follower step').trim()
+          },
+          c567: {
+            cue: (fig.c567Cue || 'Counts 5-6-7').trim(),
+            leader: (fig.c567Leader || '5-6-7: Leader step').trim(),
+            follower: (fig.c567Follower || '5-6-7: Follower step').trim()
+          }
+        }
+      ],
+      tip: (fig.tip || '').trim(),
+      isCustom: true
+    };
+
+    state.customFigures.unshift(newFig);
+    // Automatically enable custom figures as "learning"
+    setUserMeta(newFig.id, { status: 'learning', videoUrl: (fig.videoUrl || '').trim() });
+    save();
+    return newFig;
+  }
+
+  function deleteCustomFigure(id) {
+    state.customFigures = state.customFigures.filter((f) => f.id !== id);
+    delete state.userFigures[id];
+    save();
+  }
+
+  function exportJson() {
+    return JSON.stringify(state, null, 2);
+  }
+
+  function importJson(jsonText) {
+    const parsed = JSON.parse(jsonText);
+    if (!parsed || typeof parsed !== 'object' || !parsed.userFigures) {
+      throw new Error('Invalid backup file format.');
+    }
+    state = {
+      version: 1,
+      userFigures: parsed.userFigures || {},
+      customFigures: Array.isArray(parsed.customFigures) ? parsed.customFigures : [],
+      prefs: {
+        ...DEFAULT_STATE.prefs,
+        ...(parsed.prefs || {}),
+        instruments: {
+          ...DEFAULT_STATE.prefs.instruments,
+          ...((parsed.prefs && parsed.prefs.instruments) || {})
+        }
+      }
+    };
+    save();
+    return state;
+  }
+
+  function getStats() {
+    const all = getAllFigures();
+    let learning = 0;
+    let solid = 0;
+    all.forEach((f) => {
+      const st = getUserMeta(f.id).status;
+      if (st === 'learning') learning += 1;
+      else if (st === 'solid') solid += 1;
+    });
+    return {
+      total: all.length,
+      enabled: learning + solid,
+      learning,
+      solid
+    };
+  }
+
+  window.SalsaApp.storage = {
+    getUserMeta,
+    setUserMeta,
+    cycleStatus,
+    getPrefs,
+    setPrefs,
+    getAllFigures,
+    addCustomFigure,
+    deleteCustomFigure,
+    exportJson,
+    importJson,
+    getStats
+  };
+})();

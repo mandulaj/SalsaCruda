@@ -1,0 +1,16 @@
+{
+  "name": "Rueda Studio · Salsa Figure Catalog & Beat Trainer",
+  "short_name": "Rueda Studio",
+  "description": "Cuban Salsa & Rueda de Casino figure catalog, personal tracker, and synced beat trainer.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#121012",
+  "theme_color": "#121012",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'><rect width='192' height='192' rx='42' fill='%23f05a3b'/><text x='96' y='128' text-anchor='middle' font-size='108'>💃</text></svg>",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
+    }
+  ]
+}

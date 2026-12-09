@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#121012" />
+  <meta name="description" content="Cuban Salsa & Rueda de Casino figure catalog, personal tracker, and synced beat trainer." />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Rueda Studio · Salsa Figure Catalog & Beat Trainer</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23f05a3b'/><text x='50' y='67' text-anchor='middle' font-size='56'>💃</text></svg>" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-top">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">♪</span>
+        <div>
+          <h1>Rueda Studio</h1>
+          <p class="subtitle">Cuban Salsa &amp; Rueda de Casino</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="btnAddFigure" class="icon-btn primary-soft" title="Add custom figure" aria-label="Add custom figure">+ New</button>
+        <button id="btnBackup" class="icon-btn" title="Backup &amp; Settings" aria-label="Backup and Settings">⚙</button>
+      </div>
+    </div>
+
+    <div class="toolbar-row">
+      <div class="role-switch" role="group" aria-label="Dance role">
+        <button class="role-btn" data-role="both">Both</button>
+        <button class="role-btn" data-role="leader">Leader</button>
+        <button class="role-btn" data-role="follower">Follower</button>
+      </div>
+      <div id="statsBadge" class="stats-badge">0 / 66 enabled</div>
+    </div>
+
+    <nav class="mode-nav" aria-label="App modes">
+      <button class="mode-tab active" data-mode="catalog">📚 Catalog</button>
+      <button class="mode-tab" data-mode="quiz">🃏 Quiz</button>
+      <button class="mode-tab" data-mode="caller">📣 Rueda Caller</button>
+    </nav>
+
+    <div id="catalogControls">
+      <div class="search-row">
+        <input
+          id="searchInput"
+          type="search"
+          placeholder="Search figures, aliases, translations, notes..."
+          autocomplete="off"
+          aria-label="Search figures"
+        />
+      </div>
+
+      <nav class="status-tabs" aria-label="Filter by learning status">
+        <button class="tab-btn active" data-status-filter="all">All <span class="count" id="countAll">0</span></button>
+        <button class="tab-btn" data-status-filter="enabled">My Figures <span class="count" id="countEnabled">0</span></button>
+        <button class="tab-btn" data-status-filter="learning">Learning <span class="count" id="countLearning">0</span></button>
+        <button class="tab-btn" data-status-filter="solid">Solid <span class="count" id="countSolid">0</span></button>
+      </nav>
+
+      <div class="filter-strip">
+        <div class="chip-scroll" id="levelFilters" aria-label="Filter by level">
+          <button class="filter-chip active" data-level="all">All Levels</button>
+          <button class="filter-chip" data-level="1">L1 Basics</button>
+          <button class="filter-chip" data-level="2">L2 Core</button>
+          <button class="filter-chip" data-level="3">L3 Inter.</button>
+          <button class="filter-chip" data-level="4">Group Calls</button>
+        </div>
+        <select id="categoryFilter" class="category-select" aria-label="Filter by category">
+          <option value="all">All Types</option>
+          <option value="basic">Basics &amp; Position</option>
+          <option value="partner-change">Partner Change</option>
+          <option value="enchufla">Enchufla Family</option>
+          <option value="turns">Turns &amp; Spins</option>
+          <option value="arm-lock">Arm-Locks &amp; Nudos</option>
+          <option value="group-call">Rueda Group Calls</option>
+        </select>
+      </div>
+    </div>
+  </header>
+
+  <main class="catalog-main">
+    <section id="catalogView">
+      <div id="catalogGrid" class="catalog-grid" aria-live="polite"></div>
+      <div id="emptyState" class="empty-state hidden">
+        <p class="empty-title">No figures match your filter</p>
+        <p class="empty-sub">Try clearing your search, switching tabs, or adding a custom figure from class.</p>
+        <button id="btnResetFilters" class="btn secondary">Reset Filters</button>
+      </div>
+    </section>
+
+    <section id="quizView" class="hidden" aria-live="polite"></section>
+    <section id="callerView" class="hidden" aria-live="polite"></section>
+  </main>
+
+  <!-- Sticky Global Beat Bar -->
+  <footer class="beat-dock" aria-label="Salsa Beat Trainer controls">
+    <button id="dockPlayBtn" class="dock-play-btn" aria-label="Play or pause salsa rhythm">
+      <span class="play-icon">▶</span>
+    </button>
+    <div class="dock-center">
+      <div class="beat-dots" id="dockBeatDots" aria-hidden="true">
+        <span class="b-dot step" data-beat="1">1</span>
+        <span class="b-dot step" data-beat="2">2</span>
+        <span class="b-dot step" data-beat="3">3</span>
+        <span class="b-dot rest" data-beat="4">·</span>
+        <span class="b-dot step" data-beat="5">5</span>
+        <span class="b-dot step" data-beat="6">6</span>
+        <span class="b-dot step" data-beat="7">7</span>
+        <span class="b-dot rest" data-beat="8">·</span>
+      </div>
+      <div class="dock-tempo-row">
+        <input id="dockBpmSlider" type="range" min="100" max="210" step="1" value="155" aria-label="Tempo BPM" />
+        <span id="dockBpmLabel" class="bpm-label">155 BPM</span>
+      </div>
+    </div>
+    <button id="dockMixerBtn" class="dock-mixer-btn" title="Rhythm mixer" aria-label="Open rhythm mixer">🥁</button>
+  </footer>
+
+  <!-- Rhythm Mixer Popover Modal -->
+  <div id="mixerModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mixerTitle">
+    <div class="modal-card compact-modal">
+      <div class="modal-header">
+        <h2 id="mixerTitle">Salsa Rhythm Mixer</h2>
+        <button class="close-btn" data-close-modal="mixerModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label class="field-label">Clave Direction</label>
+          <div class="segmented" id="claveToggle">
+            <button type="button" class="seg-btn active" data-clave="2-3">2-3 Son Clave</button>
+            <button type="button" class="seg-btn" data-clave="3-2">3-2 Son Clave</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="field-label">Instruments</label>
+          <div class="toggle-grid">
+            <label class="check-pill"><input type="checkbox" id="instClave" checked /> Clave</label>
+            <label class="check-pill"><input type="checkbox" id="instConga" checked /> Conga Tumbao</label>
+            <label class="check-pill"><input type="checkbox" id="instCowbell" checked /> Cowbell</label>
+            <label class="check-pill"><input type="checkbox" id="instTick" /> Count Tick</label>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="field-label">Tempo Presets</label>
+          <div class="preset-row">
+            <button type="button" class="preset-btn" data-bpm="120">Slow (120)</button>
+            <button type="button" class="preset-btn" data-bpm="155">Class (155)</button>
+            <button type="button" class="preset-btn" data-bpm="180">Social (180)</button>
+            <button type="button" class="preset-btn" data-bpm="198">Fast (198)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Figure Detail Sheet Modal -->
+  <div id="detailModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+    <div class="modal-card detail-sheet">
+      <div class="modal-header sticky-header">
+        <div>
+          <h2 id="detailTitle">Figure Name</h2>
+          <p id="detailTranslation" class="detail-translation"></p>
+        </div>
+        <button class="close-btn" data-close-modal="detailModal" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="modal-body" id="detailBody">
+        <!-- Populated dynamically by js/app.js -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Custom Figure Modal -->
+  <div id="addFigureModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="addFigureTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="addFigureTitle">Add Custom Figure</h2>
+        <button class="close-btn" data-close-modal="addFigureModal" aria-label="Close">&times;</button>
+      </div>
+      <form id="addFigureForm" class="modal-body">
+        <div class="form-group">
+          <label class="field-label" for="newFigName">Figure Name *</label>
+          <input id="newFigName" type="text" required placeholder="e.g. Setenta con Engaño" />
+        </div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label class="field-label" for="newFigTranslation">Translation</label>
+            <input id="newFigTranslation" type="text" placeholder="e.g. Seventy with a fake" />
+          </div>
+          <div class="form-group">
+            <label class="field-label" for="newFigLevel">Level</label>
+            <select id="newFigLevel">
+              <option value="1">L1 Basics</option>
+              <option value="2" selected>L2 Core</option>
+              <option value="3">L3 Inter.</option>
+              <option value="4">Group Calls</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label class="field-label" for="newFigCategory">Category</label>
+            <select id="newFigCategory">
+              <option value="basic">Basics &amp; Position</option>
+              <option value="partner-change">Partner Change</option>
+              <option value="enchufla">Enchufla Family</option>
+              <option value="turns" selected>Turns &amp; Spins</option>
+              <option value="arm-lock">Arm-Locks &amp; Nudos</option>
+              <option value="group-call">Rueda Group Calls</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="field-label" for="newFigHandHold">Hand Hold</label>
+            <select id="newFigHandHold">
+              <option value="open">Open (Guapea)</option>
+              <option value="closed">Closed (Abajo)</option>
+              <option value="two-hands">Two Hands</option>
+              <option value="crossed">Crossed</option>
+              <option value="any">Any / Circle</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="field-label" for="newFigSummary">Short Description</label>
+          <textarea id="newFigSummary" rows="2" placeholder="What happens in this figure?"></textarea>
+        </div>
+        <div class="form-group">
+          <label class="field-label" for="newFig123L">Counts 1-2-3 (Leader)</label>
+          <input id="newFig123L" type="text" placeholder="e.g. 1: Left forward · 2: Turn · 3: Open" />
+        </div>
+        <div class="form-group">
+          <label class="field-label" for="newFig123F">Counts 1-2-3 (Follower)</label>
+          <input id="newFig123F" type="text" placeholder="e.g. 1: Right forward · 2: Pivot · 3: Land" />
+        </div>
+        <div class="form-group">
+          <label class="field-label" for="newFig567L">Counts 5-6-7 (Leader)</label>
+          <input id="newFig567L" type="text" placeholder="e.g. 5-6-7: Dile Que No" />
+        </div>
+        <div class="form-group">
+          <label class="field-label" for="newFig567F">Counts 5-6-7 (Follower)</label>
+          <input id="newFig567F" type="text" placeholder="e.g. 5-6-7: Walk across into Guapea" />
+        </div>
+        <div class="form-group">
+          <label class="field-label" for="newFigVideo">Video Link (optional)</label>
+          <input id="newFigVideo" type="url" placeholder="https://youtube.com/..." />
+        </div>
+        <div class="modal-footer-actions">
+          <button type="button" class="btn secondary" data-close-modal="addFigureModal">Cancel</button>
+          <button type="submit" class="btn primary">Save Figure</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Backup / Import / Export Modal -->
+  <div id="backupModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="backupTitle">
+    <div class="modal-card compact-modal">
+      <div class="modal-header">
+        <h2 id="backupTitle">Backup &amp; Data</h2>
+        <button class="close-btn" data-close-modal="backupModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="helper-text">
+          Your enabled figures, school renames, personal notes, and custom figures are saved automatically on this device.
+          Export a JSON backup anytime to transfer to another phone.
+        </p>
+        <div class="backup-actions">
+          <button id="btnExportJson" class="btn primary" type="button">Download Backup (.json)</button>
+          <label class="btn secondary file-btn">
+            Import Backup (.json)
+            <input id="inputImportJson" type="file" accept="application/json,.json" hidden />
+          </label>
+        </div>
+        <p id="backupStatus" class="backup-status" aria-live="polite"></p>
+      </div>
+    </div>
+  </div>
+
+  <script src="data/figures.js" defer></script>
+  <script src="js/audio.js" defer></script>
+  <script src="js/storage.js" defer></script>
+  <script src="js/footwork.js" defer></script>
+  <script src="js/practice.js" defer></script>
+  <script src="js/app.js" defer></script>
+</body>
+</html>
