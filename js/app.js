@@ -433,16 +433,11 @@
       });
     });
 
-    // Play/Pause inside detail sheet
+    // Play/Pause inside detail sheet (resumes from current beat)
     const playBtn = document.getElementById('detailPlayBtn');
     if (playBtn) {
       playBtn.addEventListener('click', () => {
-        if (!audio.isPlaying) {
-          audio.resetPhrase();
-          audio.start();
-        } else {
-          audio.stop();
-        }
+        audio.toggle();
       });
     }
 
@@ -497,6 +492,7 @@
         if (!btn) return;
         const b = Number(btn.getAttribute('data-fw-beat'));
         ui.manualBeat = b;
+        audio.seekToBeat(b);
         syncBeatVisuals(b, ui.currentPhrase);
       });
     }
@@ -723,6 +719,7 @@
         const cur = ui.manualBeat || ui.currentBeat || 1;
         const next = e.key === 'ArrowRight' ? (cur % 8) + 1 : ((cur + 6) % 8) + 1;
         ui.manualBeat = next;
+        audio.seekToBeat(next);
         syncBeatVisuals(next, ui.currentPhrase);
         return;
       }
@@ -730,6 +727,7 @@
         e.preventDefault();
         const b = Number(e.key);
         ui.manualBeat = b;
+        audio.seekToBeat(b);
         syncBeatVisuals(b, ui.currentPhrase);
         return;
       }

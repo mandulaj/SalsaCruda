@@ -38,6 +38,7 @@ window.SalsaApp = window.SalsaApp || {};
 
       this.stepIndex = 0;      // 0..15 (eighth notes in an 8-beat phrase)
       this.phraseIndex = 0;    // increments every 8 beats (for 16-count figures)
+      this.currentBeat = 0;    // last visibly emitted beat (1..8)
       this.nextNoteTime = 0;
       this.timerId = null;
       this.uiTimeouts = new Set();
@@ -101,19 +102,22 @@ window.SalsaApp = window.SalsaApp || {};
       }
     }
 
-    start() {
+    start(reset = false) {
       this.ensureContext();
       if (this.isPlaying) return;
+      if (reset) {
+        this.stepIndex = 0;
+        this.phraseIndex = 0;
+        this.currentBeat = 0;
+      }
       this.isPlaying = true;
-      this.stepIndex = 0;
-      this.phraseIndex = 0;
-      this.nextNoteTime = this.ctx.currentTime + 0.06;
+      this.nextNoteTime = this.ctx.currentTime + 0.05;
 
       this.timerId = setInterval(() => this._scheduler(), 25);
       this._emit({ type: 'state', isPlaying: true, bpm: this.bpm });
     }
 
-    stop() {
+    pause() {
       if (!this.isPlaying) return;
       this.isPlaying = false;
       if (this.timerId) {
@@ -122,18 +126,43 @@ window.SalsaApp = window.SalsaApp || {};
       }
       this.uiTimeouts.forEach((id) => clearTimeout(id));
       this.uiTimeouts.clear();
+      // Rewind lookahead so resuming continues right from the next beat after currentBeat
+      if (this.currentBeat >= 1 && this.currentBeat <= 8) {
+        this.stepIndex = (this.currentBeat * 2) % 16;
+      }
+      this._emit({ type: 'state', isPlaying: false, bpm: this.bpm });
+    }
+
+    stop() {
+      if (this.timerId) {
+        clearInterval(this.timerId);
+        this.timerId = null;
+      }
+      this.uiTimeouts.forEach((id) => clearTimeout(id));
+      this.uiTimeouts.clear();
+      this.isPlaying = false;
+      this.stepIndex = 0;
+      this.phraseIndex = 0;
+      this.currentBeat = 0;
       this._emit({ type: 'beat', beat: 0, phraseIndex: 0 });
       this._emit({ type: 'state', isPlaying: false, bpm: this.bpm });
     }
 
+    seekToBeat(beat1to8) {
+      const b = Math.max(1, Math.min(8, Number(beat1to8) || 1));
+      this.currentBeat = b;
+      this.stepIndex = (b * 2) % 16;
+    }
+
     toggle() {
-      if (this.isPlaying) this.stop();
-      else this.start();
+      if (this.isPlaying) this.pause();
+      else this.start(false);
     }
 
     resetPhrase() {
       this.stepIndex = 0;
       this.phraseIndex = 0;
+      this.currentBeat = 0;
     }
 
     _scheduler() {
@@ -173,6 +202,7 @@ window.SalsaApp = window.SalsaApp || {};
         const tid = setTimeout(() => {
           this.uiTimeouts.delete(tid);
           if (this.isPlaying) {
+            this.currentBeat = beat;
             this._emit({ type: 'beat', beat, phraseIndex: phrase });
           }
         }, delayMs);
