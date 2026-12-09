@@ -1647,3 +1647,76 @@ textarea:focus {
   padding: 6px 9px;
   text-align: center;
 }
+
+/* Interactive 3D & Rotatable Canvas Toolbar */
+.fw-view-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fw-view-toggle,
+.fw-rot-controls {
+  display: inline-flex;
+  gap: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 2px;
+}
+
+.fw-tool-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: 7px;
+  padding: 4px 8px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  min-height: 26px;
+}
+
+.fw-tool-btn:hover {
+  color: var(--text);
+}
+
+.fw-tool-btn.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.fw-canvas-box {
+  position: relative;
+  width: 100%;
+  height: 245px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #141116;
+}
+
+.fw-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+
+.fw-canvas:active {
+  cursor: grabbing;
+}
+
+.fw-drag-hint {
+  position: absolute;
+  right: 8px;
+  bottom: 7px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: rgba(247, 243, 238, 0.48);
+  pointer-events: none;
+  user-select: none;
+}

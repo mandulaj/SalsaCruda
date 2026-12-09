@@ -1,6 +1,7 @@
-// Stage 2: Top-Down Animated Body, Arms & Footwork Visualizer (SVG)
-// Renders Leader (coral) and Follower (teal) footprints, shoulders, head, and dynamic arm connections
-// synced to beats 1-2-3, 5-6-7.
+// Stage 2: Interactive 3D & Top-Down Animated Dancer Visualizer (Canvas + 3D Projection)
+// Renders Leader (coral) and Follower (teal) with full 3D articulated feet, legs, hips, torso,
+// head, and arms (including overhead turns, Sombrero drapes, Setenta hammerlock & duck-under).
+// Supports drag-to-rotate (360° orbit), tilt, quick rotate buttons, and 3D / Top-Down toggle.
 window.SalsaApp = window.SalsaApp || {};
 
 (function () {
@@ -8,12 +9,12 @@ window.SalsaApp = window.SalsaApp || {};
     'closed': 'Closed embrace (L right hand on F back, L-left ↔ F-right)',
     'open': 'Open Guapea frame (L-left ↔ F-right, free arms relaxed)',
     'two-hands': 'Two-hand connection (both hands held)',
-    'raise-left': 'Overhead turn! (L-left & F-right raised above head)',
-    'hat-drape': 'Sombrero drape! (Both arms lift & drape over shoulders)',
-    'free-spin': 'Free release! (No hand hold — styling / solo spin)',
+    'raise-left': 'Overhead turn! (L-left & F-right raised high overhead)',
+    'hat-drape': 'Sombrero drape! (Both arms lift overhead & drape on shoulders)',
+    'free-spin': 'Free release! (No hand hold — solo spin / styling)',
     'hammerlock': 'Hammerlock wrap (F right arm tucked low behind back)',
     'duck-under': 'Leader ducks under raised left arm!',
-    'center-up': 'Arms reach up toward center of the Rueda'
+    'center-up': 'Arms reach high toward center of the Rueda'
   };
 
   function makeBeatFrames(b1, b2, b3, b5, b6, b7, defaultArm = 'open') {
@@ -330,182 +331,545 @@ window.SalsaApp = window.SalsaApp || {};
     };
   }
 
-  // Convert dancer-local (dx forward, dy right) to SVG world coordinates
-  function toWorld(pose, dx, dy) {
+  // ==================== 3D CAMERA & INTERACTIVE CANVAS ENGINE ====================
+  const cam = {
+    viewMode: '3d',  // '3d' | 'top'
+    yaw: 0.35,       // horizontal orbit angle (radians)
+    pitch: 0.52,     // vertical tilt (0.22 = low eye-level, 0.52 = 3/4 3D, 1.48 = top-down)
+    defaultYaw: 0.35,
+    defaultPitch3d: 0.52,
+    defaultPitchTop: 1.50
+  };
+
+  // Live animation state for smooth interpolation between beats
+  const anim = {
+    canvas: null,
+    fig: null,
+    rolePref: 'both',
+    targetFrame: null,
+    currentPose: null,
+    rafId: null,
+    dragging: false,
+    lastPtrX: 0,
+    lastPtrY: 0
+  };
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function lerpAngleDeg(a, b, t) {
+    let diff = ((b - a + 540) % 360) - 180;
+    return a + diff * t;
+  }
+
+  function clonePose(frame) {
+    return {
+      l: { ...frame.l },
+      f: { ...frame.f },
+      arm: frame.arm
+    };
+  }
+
+  // Convert local dancer coordinates (dx forward, dy right, dz height) to centered 3D world coords
+  function dancerPoint3D(pose, dx, dy, dz) {
     const rad = (pose.a * Math.PI) / 180;
     const c = Math.cos(rad);
     const s = Math.sin(rad);
     return {
-      x: Number((pose.x + dx * c - dy * s).toFixed(1)),
-      y: Number((pose.y + dx * s + dy * c).toFixed(1))
+      x: (pose.x - 160) + dx * c - dy * s,
+      y: (pose.y - 110) + dx * s + dy * c,
+      z: dz
     };
   }
 
-  function mid(p1, p2, bias = 0.5) {
+  function mid3D(p1, p2, bias = 0.5, zOverride) {
     return {
-      x: Number((p1.x + (p2.x - p1.x) * bias).toFixed(1)),
-      y: Number((p1.y + (p2.y - p1.y) * bias).toFixed(1))
+      x: p1.x + (p2.x - p1.x) * bias,
+      y: p1.y + (p2.y - p1.y) * bias,
+      z: zOverride !== undefined ? zOverride : p1.z + (p2.z - p1.z) * bias
     };
   }
 
-  function quadPath(start, end, bendX, bendY) {
-    const m = mid(start, end, 0.5);
-    return `M ${start.x} ${start.y} Q ${(m.x + bendX).toFixed(1)} ${(m.y + bendY).toFixed(1)} ${end.x} ${end.y}`;
+  // Perspective projection from 3D world (X, Y, Z) -> 2D canvas (sx, sy, depth, scale)
+  function project3D(p, w, h) {
+    const cy = Math.cos(cam.yaw);
+    const sy = Math.sin(cam.yaw);
+    const rx = p.x * cy - p.y * sy;
+    const ry = p.x * sy + p.y * cy;
+    const rz = p.z - 34; // center camera vertically around hip/chest height
+
+    const cp = Math.cos(cam.pitch);
+    const sp = Math.sin(cam.pitch);
+    // Rotate around screen X axis by pitch:
+    // At pitch=0 (horizontal eye-level): depth = ry, screenY = -rz
+    // At pitch=PI/2 (top-down): depth = -rz, screenY = ry
+    const camY = ry * sp - rz * cp;
+    const depth = ry * cp + rz * sp;
+
+    const camDist = 360;
+    const focal = Math.min(w, h) * 1.38;
+    const scale = focal / Math.max(90, camDist - depth);
+
+    return {
+      sx: w * 0.5 + rx * scale,
+      sy: h * 0.54 + camY * scale,
+      depth,
+      scale
+    };
   }
 
-  // Computes curved SVG paths for Leader L/R arms, Follower L/R arms, hand dots, and overhead halos
-  function computeArmsGeometry(frame) {
-    const L = frame.l;
-    const F = frame.f;
-    const mode = frame.arm || 'open';
+  function buildSkeleton(pose, armMode, isLeader) {
+    const duckZ = armMode === 'duck-under' && isLeader ? -12 : 0;
+    const lStep = pose.foot === 'L';
+    const rStep = pose.foot === 'R';
 
-    const lShL = toWorld(L, 0, -14);
-    const lShR = toWorld(L, 0, 14);
-    const fShL = toWorld(F, 0, -14);
-    const fShR = toWorld(F, 0, 14);
+    return {
+      footL: dancerPoint3D(pose, lStep ? 13 : -2, -7, lStep ? 3 : 0),
+      footR: dancerPoint3D(pose, rStep ? 13 : -2, 7, rStep ? 3 : 0),
+      kneeL: dancerPoint3D(pose, lStep ? 8 : 0, -7, 22 + duckZ * 0.3),
+      kneeR: dancerPoint3D(pose, rStep ? 8 : 0, 7, 22 + duckZ * 0.3),
+      hipL: dancerPoint3D(pose, 0, -6, 40 + duckZ * 0.5),
+      hipR: dancerPoint3D(pose, 0, 6, 40 + duckZ * 0.5),
+      pelvis: dancerPoint3D(pose, 0, 0, 41 + duckZ * 0.5),
+      chest: dancerPoint3D(pose, 1, 0, 66 + duckZ),
+      shL: dancerPoint3D(pose, 0, -13, 66 + duckZ),
+      shR: dancerPoint3D(pose, 0, 13, 66 + duckZ),
+      head: dancerPoint3D(pose, 2, 0, 81 + duckZ),
+      nose: dancerPoint3D(pose, 10, 0, 81 + duckZ),
+      lStep,
+      rStep
+    };
+  }
 
-    // Default relaxed free-arm hand positions
-    let lHandL = toWorld(L, 14, -18);
-    let lHandR = toWorld(L, 10, 20);
-    let fHandL = toWorld(F, 10, -20);
-    let fHandR = toWorld(F, 14, 18);
+  function compute3DHands(skL, skF, poseL, poseF, armMode) {
+    let lHandL = dancerPoint3D(poseL, 14, -18, 48);
+    let lHandR = dancerPoint3D(poseL, 12, 18, 48);
+    let fHandL = dancerPoint3D(poseF, 12, -18, 48);
+    let fHandR = dancerPoint3D(poseF, 14, 18, 48);
 
-    const hands = [];
+    const joinedHands = [];
     let halo = null;
 
-    if (mode === 'open') {
-      const join = mid(lShL, fShR, 0.5);
-      lHandL = join;
-      fHandR = join;
-      hands.push({ ...join, high: false });
-    } else if (mode === 'two-hands') {
-      const j1 = mid(lShL, fShR, 0.5);
-      const j2 = mid(lShR, fShL, 0.5);
+    if (armMode === 'open') {
+      const j = mid3D(skL.shL, skF.shR, 0.5, 50);
+      lHandL = j;
+      fHandR = j;
+      joinedHands.push({ ...j, high: false });
+    } else if (armMode === 'two-hands') {
+      const j1 = mid3D(skL.shL, skF.shR, 0.5, 51);
+      const j2 = mid3D(skL.shR, skF.shL, 0.5, 51);
       lHandL = j1;
       fHandR = j1;
       lHandR = j2;
       fHandL = j2;
-      hands.push({ ...j1, high: false }, { ...j2, high: false });
-    } else if (mode === 'closed') {
-      const j1 = mid(lShL, fShR, 0.5);
+      joinedHands.push({ ...j1, high: false }, { ...j2, high: false });
+    } else if (armMode === 'closed') {
+      const j1 = mid3D(skL.shL, skF.shR, 0.5, 56);
       lHandL = j1;
       fHandR = j1;
-      // Leader right arm wraps to follower's back/left shoulder; Follower left hand on leader's right shoulder
-      lHandR = toWorld(F, -6, -10);
-      fHandL = toWorld(L, -2, 13);
-      hands.push({ ...j1, high: false });
-    } else if (mode === 'raise-left') {
-      const overhead = mid(lShL, { x: F.x, y: F.y }, 0.65);
-      lHandL = overhead;
-      fHandR = overhead;
-      hands.push({ ...overhead, high: true });
-      halo = { x: overhead.x, y: overhead.y, r: 16 };
-    } else if (mode === 'hat-drape') {
-      const overF = { x: F.x, y: F.y };
-      const j1 = toWorld(F, -6, 12);
-      const j2 = toWorld(F, -6, -12);
+      lHandR = dancerPoint3D(poseF, -6, -8, 60);
+      fHandL = dancerPoint3D(poseL, -2, 12, 66);
+      joinedHands.push({ ...j1, high: false });
+    } else if (armMode === 'raise-left') {
+      const hi = mid3D(skL.shL, skF.head, 0.72, 98);
+      lHandL = hi;
+      fHandR = hi;
+      joinedHands.push({ ...hi, high: true });
+      halo = { x: hi.x, y: hi.y, z: hi.z, r: 16 };
+    } else if (armMode === 'hat-drape') {
+      const j1 = dancerPoint3D(poseF, -5, 13, 74);
+      const j2 = dancerPoint3D(poseF, -5, -13, 74);
       lHandL = j1;
       fHandR = j1;
       lHandR = j2;
       fHandL = j2;
-      hands.push({ ...j1, high: true }, { ...j2, high: true });
-      halo = { x: overF.x, y: overF.y, r: 21 };
-    } else if (mode === 'hammerlock') {
-      // Follower right arm behind back, Leader right hand connects there; Leader left hand lifts high
-      const backHand = toWorld(F, -12, 4);
-      lHandR = backHand;
-      fHandR = backHand;
-      const hi = mid(lShL, fShL, 0.5);
+      joinedHands.push({ ...j1, high: true }, { ...j2, high: true });
+      halo = { x: skF.head.x, y: skF.head.y, z: 90, r: 19 };
+    } else if (armMode === 'hammerlock') {
+      const back = dancerPoint3D(poseF, -11, 4, 44);
+      lHandR = back;
+      fHandR = back;
+      const hi = mid3D(skL.shL, skF.shL, 0.5, 86);
       lHandL = hi;
       fHandL = hi;
-      hands.push({ ...backHand, high: false }, { ...hi, high: true });
-      halo = { x: hi.x, y: hi.y, r: 13 };
-    } else if (mode === 'duck-under') {
-      const overL = { x: L.x, y: L.y };
+      joinedHands.push({ ...back, high: false }, { ...hi, high: true });
+      halo = { x: hi.x, y: hi.y, z: hi.z, r: 12 };
+    } else if (armMode === 'duck-under') {
+      const overL = { x: skL.head.x, y: skL.head.y, z: 95 };
       lHandL = overL;
       fHandL = overL;
-      const backHand = toWorld(F, -10, 6);
-      lHandR = backHand;
-      fHandR = backHand;
-      hands.push({ ...overL, high: true });
-      halo = { x: overL.x, y: overL.y, r: 18 };
-    } else if (mode === 'free-spin') {
-      lHandL = toWorld(L, 12, -22);
-      lHandR = toWorld(L, 12, 22);
-      fHandL = toWorld(F, 14, -22);
-      fHandR = toWorld(F, 14, 22);
-    } else if (mode === 'center-up') {
-      const centerPt = { x: 160, y: 60 };
-      lHandL = mid(lShL, centerPt, 0.55);
-      lHandR = mid(lShR, centerPt, 0.55);
-      fHandL = mid(fShL, centerPt, 0.55);
-      fHandR = mid(fShR, centerPt, 0.55);
-      halo = { x: 160, y: 68, r: 14 };
+      const back = dancerPoint3D(poseF, -10, 6, 46);
+      lHandR = back;
+      fHandR = back;
+      joinedHands.push({ ...overL, high: true });
+      halo = { x: overL.x, y: overL.y, z: 95, r: 17 };
+    } else if (armMode === 'free-spin') {
+      lHandL = dancerPoint3D(poseL, 12, -22, 54);
+      lHandR = dancerPoint3D(poseL, 12, 22, 54);
+      fHandL = dancerPoint3D(poseF, 14, -22, 58);
+      fHandR = dancerPoint3D(poseF, 14, 22, 58);
+    } else if (armMode === 'center-up') {
+      const cPt = { x: 0, y: -48, z: 92 };
+      lHandL = mid3D(skL.shL, cPt, 0.6, 86);
+      lHandR = mid3D(skL.shR, cPt, 0.6, 86);
+      fHandL = mid3D(skF.shL, cPt, 0.6, 86);
+      fHandR = mid3D(skF.shR, cPt, 0.6, 86);
+      halo = { x: 0, y: -38, z: 90, r: 15 };
     }
 
-    return {
-      lArmL: quadPath(lShL, lHandL, 0, -4),
-      lArmR: quadPath(lShR, lHandR, 0, 4),
-      fArmL: quadPath(fShL, fHandL, 0, -4),
-      fArmR: quadPath(fShR, fHandR, 0, 4),
-      hands,
-      halo,
-      isOverhead: mode === 'raise-left' || mode === 'hat-drape' || mode === 'duck-under' || mode === 'center-up',
-      caption: ARM_LABELS[mode] || ''
+    return { lHandL, lHandR, fHandL, fHandR, joinedHands, halo };
+  }
+
+  function drawScene(canvas, pose, rolePref) {
+    if (!canvas || !pose) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(260, Math.round(rect.width || 320));
+    const h = Math.max(200, Math.round(rect.height || 235));
+
+    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+    }
+
+    const ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    // Background gradient
+    const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.55, 12, w * 0.5, h * 0.55, w * 0.65);
+    bgGrad.addColorStop(0, '#26202a');
+    bgGrad.addColorStop(1, '#141116');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // 1. Dance floor circle & axes on Z=0
+    ctx.strokeStyle = 'rgba(255, 245, 235, 0.09)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    const ringSteps = 48;
+    for (let i = 0; i <= ringSteps; i++) {
+      const ang = (i / ringSteps) * Math.PI * 2;
+      const pt = project3D({ x: Math.cos(ang) * 92, y: Math.sin(ang) * 92, z: 0 }, w, h);
+      if (i === 0) ctx.moveTo(pt.sx, pt.sy);
+      else ctx.lineTo(pt.sx, pt.sy);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.025)';
+    ctx.fill();
+    ctx.stroke();
+
+    // Floor cross-axes
+    const ax1 = project3D({ x: -92, y: 0, z: 0 }, w, h);
+    const ax2 = project3D({ x: 92, y: 0, z: 0 }, w, h);
+    const ay1 = project3D({ x: 0, y: -92, z: 0 }, w, h);
+    const ay2 = project3D({ x: 0, y: 92, z: 0 }, w, h);
+    ctx.strokeStyle = 'rgba(255, 245, 235, 0.06)';
+    ctx.beginPath();
+    ctx.moveTo(ax1.sx, ax1.sy);
+    ctx.lineTo(ax2.sx, ax2.sy);
+    ctx.moveTo(ay1.sx, ay1.sy);
+    ctx.lineTo(ay2.sx, ay2.sy);
+    ctx.stroke();
+
+    // Build 3D skeletons & hands
+    const skL = buildSkeleton(pose.l, pose.arm, true);
+    const skF = buildSkeleton(pose.f, pose.arm, false);
+    const hands = compute3DHands(skL, skF, pose.l, pose.f, pose.arm);
+
+    const alphaL = rolePref === 'follower' ? 0.30 : 1.0;
+    const alphaF = rolePref === 'leader' ? 0.30 : 1.0;
+
+    // Ground shadows
+    const drawShadow = (p, alpha) => {
+      const sp = project3D({ x: p.x - 160, y: p.y - 110, z: 0 }, w, h);
+      ctx.save();
+      ctx.globalAlpha = 0.28 * alpha;
+      ctx.fillStyle = '#000';
+      ctx.beginPath();
+      ctx.ellipse(sp.sx, sp.sy, 17 * sp.scale, Math.max(5, 15 * sp.scale * Math.sin(cam.pitch)), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     };
+    drawShadow(pose.l, alphaL);
+    drawShadow(pose.f, alphaF);
+
+    // Collect depth-sorted 3D draw commands
+    const items = [];
+
+    const addSeg = (p1, p2, color, width, alpha) => {
+      const a = project3D(p1, w, h);
+      const b = project3D(p2, w, h);
+      items.push({
+        depth: (a.depth + b.depth) * 0.5,
+        draw: () => {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = Math.max(1.5, width * ((a.scale + b.scale) * 0.5));
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(a.sx, a.sy);
+          ctx.lineTo(b.sx, b.sy);
+          ctx.stroke();
+          ctx.restore();
+        }
+      });
+    };
+
+    const addShoe = (p, active, letter, strokeCol, alpha) => {
+      const sp = project3D(p, w, h);
+      items.push({
+        depth: sp.depth - 2,
+        draw: () => {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          const r = (active ? 7.2 : 5.8) * sp.scale;
+          ctx.fillStyle = active ? '#f4b942' : '#251e26';
+          ctx.strokeStyle = active ? '#fff' : strokeCol;
+          ctx.lineWidth = active ? 2 : 1.5;
+          ctx.beginPath();
+          ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = active ? '#151215' : '#f7f3ee';
+          ctx.font = `700 ${Math.max(8, Math.round(8.5 * sp.scale))}px sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(letter, sp.sx, sp.sy + 0.5);
+          ctx.restore();
+        }
+      });
+    };
+
+    const addDancer = (sk, handL, handR, colors, alpha, roleLabel, isOverheadArmL, isOverheadArmR) => {
+      // Shoes
+      addShoe(sk.footL, sk.lStep, 'L', colors.primary, alpha);
+      addShoe(sk.footR, sk.rStep, 'R', colors.primary, alpha);
+
+      // Legs
+      addSeg(sk.footL, sk.kneeL, colors.leg, 4.4, alpha);
+      addSeg(sk.kneeL, sk.hipL, colors.leg, 5.2, alpha);
+      addSeg(sk.footR, sk.kneeR, colors.leg, 4.4, alpha);
+      addSeg(sk.kneeR, sk.hipR, colors.leg, 5.2, alpha);
+
+      // Hips & Torso
+      addSeg(sk.hipL, sk.hipR, colors.torso, 7.5, alpha);
+      addSeg(sk.pelvis, sk.chest, colors.torso, 12.5, alpha);
+      addSeg(sk.shL, sk.shR, colors.primary, 7.5, alpha);
+
+      // Arms (with gentle elbow bend)
+      const elbowL = mid3D(sk.shL, handL, 0.5, (sk.shL.z + handL.z) * 0.5 - 5);
+      const elbowR = mid3D(sk.shR, handR, 0.5, (sk.shR.z + handR.z) * 0.5 - 5);
+      const colL = isOverheadArmL ? '#f4b942' : colors.arm;
+      const colR = isOverheadArmR ? '#f4b942' : colors.arm;
+      addSeg(sk.shL, elbowL, colL, 4.2, alpha);
+      addSeg(elbowL, handL, colL, 3.8, alpha);
+      addSeg(sk.shR, elbowR, colR, 4.2, alpha);
+      addSeg(elbowR, handR, colR, 3.8, alpha);
+
+      // Head + Facing Nose
+      const spHead = project3D(sk.head, w, h);
+      const spNose = project3D(sk.nose, w, h);
+      items.push({
+        depth: spHead.depth + 2,
+        draw: () => {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          // Nose/direction nub
+          ctx.strokeStyle = '#f7f3ee';
+          ctx.lineWidth = Math.max(2, 2.6 * spHead.scale);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(spHead.sx, spHead.sy);
+          ctx.lineTo(spNose.sx, spNose.sy);
+          ctx.stroke();
+          // Head sphere
+          const hr = 8.5 * spHead.scale;
+          ctx.fillStyle = colors.headFill;
+          ctx.strokeStyle = colors.primary;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(spHead.sx, spHead.sy, hr, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          // Role tag above head
+          ctx.fillStyle = colors.label;
+          ctx.font = '700 10px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(roleLabel, spHead.sx, spHead.sy - hr - 6);
+          ctx.restore();
+        }
+      });
+    };
+
+    const isOverhead = pose.arm === 'raise-left' || pose.arm === 'hat-drape' || pose.arm === 'duck-under' || pose.arm === 'center-up';
+
+    addDancer(
+      skL,
+      hands.lHandL,
+      hands.lHandR,
+      { primary: '#f05a3b', torso: '#9b3826', leg: '#7b2c1e', arm: '#ff8c73', headFill: '#2b1715', label: '#ffa591' },
+      alphaL,
+      'Leader',
+      isOverhead,
+      pose.arm === 'hat-drape' || pose.arm === 'center-up'
+    );
+
+    addDancer(
+      skF,
+      hands.fHandL,
+      hands.fHandR,
+      { primary: '#45c4c4', torso: '#216e72', leg: '#195458', arm: '#6ae0e0', headFill: '#142b2d', label: '#6ae0e0' },
+      alphaF,
+      'Follower',
+      pose.arm === 'hat-drape' || pose.arm === 'duck-under' || pose.arm === 'center-up',
+      pose.arm === 'raise-left' || pose.arm === 'hat-drape' || pose.arm === 'center-up'
+    );
+
+    // Overhead golden halo
+    if (hands.halo) {
+      const sh = project3D(hands.halo, w, h);
+      items.push({
+        depth: sh.depth + 4,
+        draw: () => {
+          ctx.save();
+          ctx.fillStyle = 'rgba(244, 185, 66, 0.14)';
+          ctx.strokeStyle = '#f4b942';
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.arc(sh.sx, sh.sy, hands.halo.r * sh.scale, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      });
+    }
+
+    // Connected hand dots
+    hands.joinedHands.forEach((hp) => {
+      const sp = project3D(hp, w, h);
+      items.push({
+        depth: sp.depth + 5,
+        draw: () => {
+          ctx.save();
+          ctx.fillStyle = hp.high ? '#f4b942' : '#fff';
+          ctx.strokeStyle = hp.high ? '#fff' : '#f4b942';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(sp.sx, sp.sy, (hp.high ? 5 : 3.8) * sp.scale, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      });
+    });
+
+    // Painter's algorithm: farthest depth first
+    items.sort((a, b) => a.depth - b.depth);
+    items.forEach((it) => it.draw());
+
+    ctx.restore();
   }
 
-  function dancerSvg(pose, roleClass, label, dimmed, idPrefix) {
-    const leftActive = pose.foot === 'L';
-    const rightActive = pose.foot === 'R';
-    const lx = leftActive ? 11 : 1;
-    const rx = rightActive ? 11 : 1;
+  function stepAnimation() {
+    if (!anim.canvas || !document.body.contains(anim.canvas)) {
+      anim.rafId = null;
+      return;
+    }
 
-    return `
-      <g class="fw-dancer ${roleClass} ${dimmed ? 'fw-dimmed' : ''}" data-fw-dancer="${idPrefix}"
-         style="transform: translate(${pose.x}px, ${pose.y}px) rotate(${pose.a}deg);">
-        <!-- Footprints (below torso) -->
-        <g data-fw-foot="${idPrefix}-L" transform="translate(${lx}, -8)">
-          <rect class="fw-shoe ${leftActive ? 'fw-step-active' : ''}" x="-8" y="-4.5" width="16" height="9" rx="4.5" />
-          <text class="fw-foot-letter" x="0" y="2.8" text-anchor="middle">L</text>
-        </g>
-        <g data-fw-foot="${idPrefix}-R" transform="translate(${rx}, 8)">
-          <rect class="fw-shoe ${rightActive ? 'fw-step-active' : ''}" x="-8" y="-4.5" width="16" height="9" rx="4.5" />
-          <text class="fw-foot-letter" x="0" y="2.8" text-anchor="middle">R</text>
-        </g>
-        <!-- Upper body: shoulders capsule + head + facing nose -->
-        <rect class="fw-shoulders" x="-6" y="-16" width="12" height="32" rx="6" />
-        <circle class="fw-head" cx="2" cy="0" r="7.5" />
-        <polygon class="fw-nose" points="9,-3 14,0 9,3" />
-      </g>
-      <text class="fw-role-label ${roleClass} ${dimmed ? 'fw-dimmed' : ''}" data-fw-label="${idPrefix}"
-            x="${pose.x}" y="${pose.y + 32}" text-anchor="middle">${label}</text>
-    `;
+    if (anim.targetFrame) {
+      if (!anim.currentPose) {
+        anim.currentPose = clonePose(anim.targetFrame);
+      } else {
+        const t = 0.24;
+        anim.currentPose.l.x = lerp(anim.currentPose.l.x, anim.targetFrame.l.x, t);
+        anim.currentPose.l.y = lerp(anim.currentPose.l.y, anim.targetFrame.l.y, t);
+        anim.currentPose.l.a = lerpAngleDeg(anim.currentPose.l.a, anim.targetFrame.l.a, t);
+        anim.currentPose.l.foot = anim.targetFrame.l.foot;
+
+        anim.currentPose.f.x = lerp(anim.currentPose.f.x, anim.targetFrame.f.x, t);
+        anim.currentPose.f.y = lerp(anim.currentPose.f.y, anim.targetFrame.f.y, t);
+        anim.currentPose.f.a = lerpAngleDeg(anim.currentPose.f.a, anim.targetFrame.f.a, t);
+        anim.currentPose.f.foot = anim.targetFrame.f.foot;
+
+        anim.currentPose.arm = anim.targetFrame.arm;
+      }
+
+      // Smoothly ease pitch toward viewMode target when not actively dragging vertically
+      drawScene(anim.canvas, anim.currentPose, anim.rolePref);
+    }
+
+    anim.rafId = requestAnimationFrame(stepAnimation);
   }
 
-  function armsSvg(geom, rolePref) {
-    const lDim = rolePref === 'follower' ? 'fw-dimmed' : '';
-    const fDim = rolePref === 'leader' ? 'fw-dimmed' : '';
-    const hiClass = geom.isOverhead ? 'fw-arm-overhead' : '';
+  function ensureLoop() {
+    if (!anim.rafId) {
+      anim.rafId = requestAnimationFrame(stepAnimation);
+    }
+  }
 
-    const haloHtml = geom.halo
-      ? `<circle class="fw-halo" cx="${geom.halo.x}" cy="${geom.halo.y}" r="${geom.halo.r}" />`
-      : '';
+  function wireCanvasInteractions(container) {
+    const canvas = container.querySelector('.fw-canvas');
+    if (!canvas || canvas.dataset.wired) return;
+    canvas.dataset.wired = '1';
+    anim.canvas = canvas;
 
-    const handsHtml = geom.hands
-      .map((h) => `<circle class="fw-hand-dot ${h.high ? 'fw-hand-high' : ''}" cx="${h.x}" cy="${h.y}" r="${h.high ? 4.5 : 3.5}" />`)
-      .join('');
+    canvas.addEventListener('pointerdown', (e) => {
+      anim.dragging = true;
+      anim.lastPtrX = e.clientX;
+      anim.lastPtrY = e.clientY;
+      canvas.setPointerCapture(e.pointerId);
+    });
 
-    return `
-      <g data-fw-arms-layer>
-        ${haloHtml}
-        <path class="fw-arm fw-arm-leader ${hiClass} ${lDim}" d="${geom.lArmL}" />
-        <path class="fw-arm fw-arm-leader ${lDim}" d="${geom.lArmR}" />
-        <path class="fw-arm fw-arm-follower ${fDim}" d="${geom.fArmL}" />
-        <path class="fw-arm fw-arm-follower ${hiClass} ${fDim}" d="${geom.fArmR}" />
-        ${handsHtml}
-      </g>
-    `;
+    canvas.addEventListener('pointermove', (e) => {
+      if (!anim.dragging) return;
+      const dx = e.clientX - anim.lastPtrX;
+      const dy = e.clientY - anim.lastPtrY;
+      anim.lastPtrX = e.clientX;
+      anim.lastPtrY = e.clientY;
+      cam.yaw += dx * 0.012;
+      if (cam.viewMode === '3d') {
+        cam.pitch = Math.max(0.18, Math.min(1.50, cam.pitch + dy * 0.008));
+      }
+    });
+
+    const stopDrag = () => {
+      anim.dragging = false;
+    };
+    canvas.addEventListener('pointerup', stopDrag);
+    canvas.addEventListener('pointercancel', stopDrag);
+
+    // Toolbar buttons
+    container.querySelectorAll('[data-fw-view]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-fw-view');
+        cam.viewMode = mode;
+        cam.pitch = mode === 'top' ? cam.defaultPitchTop : cam.defaultPitch3d;
+        container.querySelectorAll('[data-fw-view]').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
+      });
+    });
+
+    const rotL = container.querySelector('[data-fw-rot="-1"]');
+    const rotR = container.querySelector('[data-fw-rot="1"]');
+    const flipBtn = container.querySelector('[data-fw-flip]');
+    const resetBtn = container.querySelector('[data-fw-reset]');
+
+    if (rotL) rotL.addEventListener('click', () => { cam.yaw -= Math.PI / 4; });
+    if (rotR) rotR.addEventListener('click', () => { cam.yaw += Math.PI / 4; });
+    if (flipBtn) flipBtn.addEventListener('click', () => { cam.yaw += Math.PI; });
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        cam.yaw = cam.defaultYaw;
+        cam.pitch = cam.viewMode === 'top' ? cam.defaultPitchTop : cam.defaultPitch3d;
+      });
+    }
+
+    ensureLoop();
   }
 
   function renderHtml(fig, beat, phraseIndex, rolePref) {
@@ -514,10 +878,11 @@ window.SalsaApp = window.SalsaApp || {};
     const barIdx = beat > 0 ? phraseIndex % numBars : 0;
     const activeBeat = beat >= 1 && beat <= 8 ? beat : 1;
     const frame = pattern.bars[barIdx][activeBeat];
-    const geom = computeArmsGeometry(frame);
 
-    const leaderDim = rolePref === 'follower';
-    const followerDim = rolePref === 'leader';
+    anim.fig = fig;
+    anim.rolePref = rolePref;
+    anim.targetFrame = frame;
+    anim.currentPose = clonePose(frame);
 
     const beatBadgeText =
       beat === 0
@@ -532,15 +897,27 @@ window.SalsaApp = window.SalsaApp || {};
           <span class="fw-pattern-name">💃 ${pattern.label}</span>
           <span class="fw-beat-pill" data-fw-pill>${beatBadgeText}</span>
         </div>
-        <svg class="fw-svg" viewBox="0 0 320 220" role="img" aria-label="Top-down body, arms, and footwork diagram">
-          <circle class="fw-floor-ring" cx="160" cy="110" r="88" />
-          <line class="fw-floor-axis" x1="36" y1="110" x2="284" y2="110" />
-          <line class="fw-floor-axis" x1="160" y1="22" x2="160" y2="198" />
-          ${dancerSvg(frame.l, 'fw-leader', 'Leader', leaderDim, 'l')}
-          ${dancerSvg(frame.f, 'fw-follower', 'Follower', followerDim, 'f')}
-          ${armsSvg(geom, rolePref)}
-        </svg>
-        <div class="fw-arm-caption" data-fw-arm-caption>🙌 ${geom.caption}</div>
+
+        <div class="fw-view-toolbar">
+          <div class="fw-view-toggle" role="group" aria-label="Camera perspective">
+            <button type="button" class="fw-tool-btn ${cam.viewMode === '3d' ? 'active' : ''}" data-fw-view="3d">3D View</button>
+            <button type="button" class="fw-tool-btn ${cam.viewMode === 'top' ? 'active' : ''}" data-fw-view="top">Top-Down</button>
+          </div>
+          <div class="fw-rot-controls" role="group" aria-label="Rotate dancers">
+            <button type="button" class="fw-tool-btn" data-fw-rot="-1" title="Rotate left 45°">↺</button>
+            <button type="button" class="fw-tool-btn" data-fw-rot="1" title="Rotate right 45°">↻</button>
+            <button type="button" class="fw-tool-btn" data-fw-flip title="Flip 180°">180°</button>
+            <button type="button" class="fw-tool-btn" data-fw-reset title="Reset camera">Reset</button>
+          </div>
+        </div>
+
+        <div class="fw-canvas-box">
+          <canvas class="fw-canvas" aria-label="Interactive 3D dancer animation — drag to rotate"></canvas>
+          <span class="fw-drag-hint">Drag to rotate 360°</span>
+        </div>
+
+        <div class="fw-arm-caption" data-fw-arm-caption>🙌 ${ARM_LABELS[frame.arm] || ''}</div>
+
         <div class="fw-scrubber" role="group" aria-label="Step through beats manually">
           ${[1, 2, 3, 4, 5, 6, 7, 8]
             .map((b) => {
@@ -557,61 +934,27 @@ window.SalsaApp = window.SalsaApp || {};
 
   function updateDom(container, fig, beat, phraseIndex, rolePref) {
     if (!container || !fig) return;
-    const svg = container.querySelector('.fw-svg');
-    if (!svg) {
+    const canvas = container.querySelector('.fw-canvas');
+    if (!canvas) {
       container.innerHTML = renderHtml(fig, beat, phraseIndex, rolePref);
+      wireCanvasInteractions(container);
       return;
     }
+
+    wireCanvasInteractions(container);
 
     const pattern = resolvePattern(fig);
     const numBars = pattern.bars.length;
     const barIdx = beat > 0 ? phraseIndex % numBars : 0;
     const activeBeat = beat >= 1 && beat <= 8 ? beat : 1;
     const frame = pattern.bars[barIdx][activeBeat];
-    const geom = computeArmsGeometry(frame);
 
-    const updateDancer = (prefix, pose, dimmed) => {
-      const g = svg.querySelector(`[data-fw-dancer="${prefix}"]`);
-      if (g) {
-        g.style.transform = `translate(${pose.x}px, ${pose.y}px) rotate(${pose.a}deg)`;
-        g.classList.toggle('fw-dimmed', dimmed);
-      }
-      const lbl = svg.querySelector(`[data-fw-label="${prefix}"]`);
-      if (lbl) {
-        lbl.setAttribute('x', pose.x);
-        lbl.setAttribute('y', pose.y + 32);
-        lbl.classList.toggle('fw-dimmed', dimmed);
-      }
-      const lFoot = svg.querySelector(`[data-fw-foot="${prefix}-L"]`);
-      if (lFoot) {
-        const active = pose.foot === 'L';
-        lFoot.setAttribute('transform', `translate(${active ? 11 : 1}, -8)`);
-        const rect = lFoot.querySelector('.fw-shoe');
-        if (rect) rect.classList.toggle('fw-step-active', active);
-      }
-      const rFoot = svg.querySelector(`[data-fw-foot="${prefix}-R"]`);
-      if (rFoot) {
-        const active = pose.foot === 'R';
-        rFoot.setAttribute('transform', `translate(${active ? 11 : 1}, 8)`);
-        const rect = rFoot.querySelector('.fw-shoe');
-        if (rect) rect.classList.toggle('fw-step-active', active);
-      }
-    };
-
-    updateDancer('l', frame.l, rolePref === 'follower');
-    updateDancer('f', frame.f, rolePref === 'leader');
-
-    // Update arms layer cleanly
-    const oldArms = svg.querySelector('[data-fw-arms-layer]');
-    if (oldArms) {
-      const temp = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      temp.innerHTML = armsSvg(geom, rolePref);
-      const newLayer = temp.querySelector('[data-fw-arms-layer]');
-      if (newLayer) oldArms.replaceWith(newLayer);
-    }
+    anim.fig = fig;
+    anim.rolePref = rolePref;
+    anim.targetFrame = frame;
 
     const cap = container.querySelector('[data-fw-arm-caption]');
-    if (cap) cap.textContent = `🙌 ${geom.caption}`;
+    if (cap) cap.textContent = `🙌 ${ARM_LABELS[frame.arm] || ''}`;
 
     const pill = container.querySelector('[data-fw-pill]');
     if (pill) {
@@ -631,6 +974,7 @@ window.SalsaApp = window.SalsaApp || {};
   window.SalsaApp.footwork = {
     renderHtml,
     updateDom,
+    mount: wireCanvasInteractions,
     resolvePattern
   };
 })();

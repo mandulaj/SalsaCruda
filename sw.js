@@ -1,4 +1,4 @@
-const CACHE_NAME = 'salsacruda-v3';
+const CACHE_NAME = 'salsacruda-v4';
 const ASSETS = [
   './',
   './index.html',

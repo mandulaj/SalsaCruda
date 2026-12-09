@@ -488,9 +488,10 @@
       });
     }
 
-    // Footwork manual beat scrubber delegation
+    // Footwork manual beat scrubber delegation & 3D canvas mount
     const fwContainer = document.getElementById('detailFootworkContainer');
     if (fwContainer) {
+      footwork.mount(fwContainer);
       fwContainer.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-fw-beat]');
         if (!btn) return;
