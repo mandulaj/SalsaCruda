@@ -156,6 +156,10 @@ window.SalsaApp = window.SalsaApp || {};
   def('arriba-567', { in: 0, out: 0, abs: true, drift: 20, keys: walkKeys });
   def('abajo-123', { in: 0, out: 0, abs: true, drift: -14, keys: walkKeys });
   def('abajo-567', { in: 0, out: 0, abs: true, drift: -14, keys: walkKeys });
+  // Fly while the circle walks: the same walk with one clap above the head on 1.
+  const flyWalk = () => walkKeys().map((k, i) => (i === 0 ? { ...k, arm: 'clap-high' } : k));
+  def('flyarriba-123', { in: 0, out: 0, abs: true, drift: 20, keys: flyWalk });
+  def('flyabajo-123', { in: 0, out: 0, abs: true, drift: -14, keys: flyWalk });
 
   // ---- Dile Que No / Sí (tied to the circle: follower crosses on the centre side) ----
   def('dqn-123', { in: 0, out: 0, abs: true, keys: () => [
@@ -457,8 +461,10 @@ window.SalsaApp = window.SalsaApp || {};
       let made;
       if (!blk) {
         // 'stay' or an unknown id: hold the current position, stepping in place.
+        // 'freeze': hold it without moving at all (Rojo / Foto).
         const src = lastKey || BLOCKS['guapea-123'].keys({})[2];
-        made = [0, 1, 2].map(() => ({ l: { ...src.l, turn: '' }, f: { ...src.f, turn: '' }, arm: src.arm }));
+        const still = nm === 'freeze';
+        made = [0, 1, 2].map(() => ({ l: { ...src.l, turn: '', still }, f: { ...src.f, turn: '', still }, arm: src.arm }));
       } else {
         const start = phiNow === null ? blk.in : phiNow;
         const R = blk.abs ? 0 : Math.round(wrap180(start - blk.in) / 180) * 180;
@@ -480,7 +486,7 @@ window.SalsaApp = window.SalsaApp || {};
   function compilePattern(id, def) {
     const keys = def.keys.map((k) => {
       const bi = BEAT_T.indexOf(k.t % 8);
-      const one = (p, feet) => ({ x: p.x * POS_SCALE, y: p.y * POS_SCALE, a: p.a, turn: p.turn || '', c: p.c || 0, foot: feet[bi] });
+      const one = (p, feet) => ({ x: p.x * POS_SCALE, y: p.y * POS_SCALE, a: p.a, turn: p.turn || '', c: p.c || 0, foot: feet[bi], still: !!p.still });
       return { t: k.t, arm: k.arm || 'open', l: one(k.l, L_FEET), f: one(k.f, F_FEET) };
     });
     const n = keys.length;
@@ -692,7 +698,17 @@ window.SalsaApp = window.SalsaApp || {};
         const foot = pat.keys[i][w].foot;
         const side = foot === 'L' ? -7 : 7;
         const r = k.a * DEG;
-        out.push({ t: k.t, foot, a: k.a, x: kx + mx - Math.sin(r) * side, y: ky + my + Math.cos(r) * side });
+        const pl = { t: k.t, foot, a: k.a, x: kx + mx - Math.sin(r) * side, y: ky + my + Math.cos(r) * side, still: pat.keys[i][w].still };
+        // Frozen: the foot stays exactly where it last stood.
+        if (pl.still) {
+          for (let q = out.length - 1; q >= 0; q--) {
+            if (out[q].foot !== foot) continue;
+            pl.x = out[q].x + pat.drift * (pl.t - out[q].t);
+            pl.y = out[q].y;
+            break;
+          }
+        }
+        out.push(pl);
       }
     });
 
@@ -701,7 +717,7 @@ window.SalsaApp = window.SalsaApp || {};
     const extra = [];
     for (let p = 1; p < out.length; p++) {
       const cur = out[p];
-      if (cur.t - out[p - 1].t < 1.5) continue;
+      if (cur.still || cur.t - out[p - 1].t < 1.5) continue;
       let same = null;
       for (let q = p - 1; q >= 0 && !same; q--) if (out[q].foot === cur.foot) same = out[q];
       if (!same || cur.t - same.t < 2.5) continue;
@@ -760,7 +776,7 @@ window.SalsaApp = window.SalsaApp || {};
     let lastEv = null;
     let nextEv = null;
     for (let i = 0; i < ev.length; i++) {
-      if (ev[i].soft) continue;
+      if (ev[i].soft || ev[i].still) continue;
       if (ev[i].t <= t) lastEv = ev[i];
       else { nextEv = ev[i]; break; }
     }
@@ -783,7 +799,7 @@ window.SalsaApp = window.SalsaApp || {};
         const e = smooth(u);
         wx = lerp(p0.x, p1.x, e);
         wy = lerp(p0.y, p1.y, e);
-        lift = Math.sin(Math.PI * u) * (p1.soft ? 3 : 5.5);
+        lift = p1.still ? 0 : Math.sin(Math.PI * u) * (p1.soft ? 3 : 5.5);
       } else if (p0 || p1) {
         wx = (p0 || p1).x;
         wy = (p0 || p1).y;
@@ -802,7 +818,7 @@ window.SalsaApp = window.SalsaApp || {};
       const reach = Math.hypot(rx, ry - hy);
       if (reach > MAX_REACH) { rx *= MAX_REACH / reach; ry = hy + (ry - hy) * (MAX_REACH / reach); }
       const stretch = clamp01((Math.min(reach, MAX_REACH) - 14) / (MAX_REACH - 14));
-      const glow = p0 && !p0.soft ? clamp01(1 - (t - p0.t) / 0.7) : 0;
+      const glow = p0 && !p0.soft && !p0.still ? clamp01(1 - (t - p0.t) / 0.7) : 0;
       res[foot] = { x: rx, y: ry, z: lift + stretch * 2.5, glow };
       res.bob += lift * 0.12 + stretch * 3;
     });

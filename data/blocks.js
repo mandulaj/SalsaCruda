@@ -20,6 +20,8 @@ window.SalsaApp.BLOCK_INFO = {
   // ---------- Basics ----------
   'stay': { h: 'any', g: 'basic', label: 'Step in place (hold position)',
     cue: 'Step in place', leader: 'Three small steps in place, keep the hold', follower: 'Three small steps in place, keep the hold' },
+  'freeze': { h: 'any', g: 'group', label: 'Freeze — hold completely still (Rojo)',
+    cue: 'Freeze!', leader: 'Stop exactly where you are and hold the pose', follower: 'Stop exactly where you are and hold the pose' },
   'guapea-123': { h: '123', g: 'basic', label: 'Guapea — rock back',
     cue: 'Rock back, away from partner', leader: '1: Left back (small) · 2: Recover right · 3: Left closes', follower: '1: Right back (small) · 2: Recover left · 3: Right closes' },
   'guapea-567': { h: '567', g: 'basic', label: 'Guapea — step in, palm tap',
@@ -209,6 +211,10 @@ window.SalsaApp.BLOCK_INFO = {
     cue: 'Skate back left', leader: '5: Right crosses behind left · 6: Left side · 7: Right', follower: '5: Left forward · 6: Recover right · 7: Left back' },
 
   // ---------- Claps & group calls ----------
+  'flyarriba-123': { h: '123', g: 'group', label: 'Fly pa’rriba — walk forward, clap high on 1',
+    cue: 'Clap high on 1, keep walking', leader: '1: Left forward along circle + clap above head · 2: Right forward, back into the hold · 3: Left forward', follower: '1: Right back along circle + clap above head · 2: Left back, back into the hold · 3: Right back' },
+  'flyabajo-123': { h: '123', g: 'group', label: 'Fly pa’bajo — walk backward, clap high on 1',
+    cue: 'Clap high on 1, keep walking', leader: '1: Left back along circle + clap above head · 2: Right back, back into the hold · 3: Left back', follower: '1: Right forward along circle + clap above head · 2: Left forward, back into the hold · 3: Right forward' },
   'fly-123': { h: '123', g: 'group', label: 'Fly — clap HIGH on 1',
     cue: 'Clap high on 1', leader: '1: Left back, turn toward centre + clap above head · 2: Recover right · 3: Left closes, back to partner', follower: '1: Right back, turn toward centre + clap above head · 2: Recover left · 3: Right closes, back to partner' },
   'linea-123': { h: '123', g: 'group', label: 'Línea — clap at hip height on 1',

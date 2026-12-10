@@ -137,6 +137,27 @@ window.SalsaApp.HAND_HOLDS = {
       ]
     },
     {
+      id: 'fly-parriba', name: 'Fly pa’rriba · pa’bajo', aliases: ['Fly pa Arriba', 'Fly pa Abajo', 'Fly parriba', 'Fly pabajo'], translation: 'Fly going forward / going back',
+      level: 1, category: 'group-call', handHold: 'closed', buildsOn: ['fly', 'arriba'],
+      summary: 'Fly while the Rueda walks: Arriba (leaders forward, followers back) with the Fly clap above the head on 1, then straight back into the hold and keep walking.',
+      anim: ['flyarriba-123', 'arriba-567'],
+      animExact: false,
+      tip: 'Entered from memory of class, no published description found — check the details with your teacher.',
+      sources: [TQ(102150, 'Salsa 2 entry requirements')], verified: false,
+      variants: [
+        { key: 'arriba', name: 'Pa’rriba (walking forward)' },
+        { key: 'abajo', name: 'Pa’bajo (walking back)', anim: ['flyabajo-123', 'abajo-567'], summary: 'Fly pa’bajo: the same clap on 1 while the Rueda walks Abajo (leaders backward, followers forward).' }
+      ]
+    },
+    {
+      id: 'rojo-verde', name: 'Rojo · Verde', aliases: ['Rojo', 'Verde', 'Semáforo', 'Foto', 'Freeze'], translation: 'Red · green (traffic light)',
+      level: 1, category: 'group-call', handHold: 'any', buildsOn: ['guapea'],
+      summary: 'Traffic light: on "Rojo" everyone freezes on the spot and holds the pose; on "Verde" the Rueda carries on exactly where it stopped. There are no steps.',
+      anim: ['guapea-123', 'guapea-567', 'freeze', 'freeze'],
+      tip: 'Shown as one bar of Guapea and one bar frozen; in class the caller decides how long the red light lasts. The nearest published call is "Foto" (freeze until the caller claps).',
+      sources: [TQ(102150, 'Salsa 2 entry requirements'), DEWB(2)], verified: false
+    },
+    {
       id: 'tarro', name: 'Tarro', aliases: ['Un Tarro', 'Tarrito'], translation: 'Horn (as in cuckold’s horns)',
       level: 1, category: 'partner-change', handHold: 'closed', buildsOn: ['arriba'],
       summary: 'Partner change from closed position (during Arriba): the leader raises the follower’s right hand, passes under it on the inside of the circle and walks forward to the next follower.',
@@ -746,6 +767,7 @@ window.SalsaApp.HAND_HOLDS = {
 
   // Where the Tanzquotient (Zürich) Cuban salsa courses teach each figure, from their entry-requirement lists.
   const TQ_COURSE = {
+    'fly-parriba': 1, 'rojo-verde': 1,
     'paso-basico': 1, guapea: 1, 'dile-que-no': 1, 'dile-que-si': 1, enchufla: 1, vacilala: 1, 'vuelta-derecha': 1, 'enchufla-para-siempre': 1, dame: 1, fly: 1,
     setenta: 2, sombrero: 2, 'enchufla-doble': 2, pelota: 2, 'el-uno': 2, 'el-dos': 2,
     dedo: 3, 'coca-cola': 3, directo: 3, 'pelota-loca': 3, prima: 3, 'prima-con-la-hermana': 3, 'adios-con-la-hermana': 3,
