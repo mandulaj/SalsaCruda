@@ -24,6 +24,8 @@ window.SalsaApp.BLOCK_INFO = {
     cue: 'Rock back, away from partner', leader: '1: Left back (small) · 2: Recover right · 3: Left closes', follower: '1: Right back (small) · 2: Recover left · 3: Right closes' },
   'guapea-567': { h: '567', g: 'basic', label: 'Guapea — step in, palm tap',
     cue: 'Rock forward & palm tap', leader: '5: Right forward (right palm taps her left) · 6: Recover left · 7: Right closes', follower: '5: Left forward (left palm taps his right) · 6: Recover right · 7: Left closes' },
+  'vuelta-567': { h: '567', g: 'turns', label: 'Vuelta — her right turn on the spot',
+    cue: 'Right turn under his left arm', leader: '5: Right forward, raise the left hand · 6: Recover left, circle the hand over her head · 7: Right closes, lower the hand', follower: '5: Left forward · 6: Right, turning right on the spot · 7: Left, complete the turn facing him' },
   'settle-567': { h: '567', g: 'basic', label: 'Settle back into open hold',
     cue: 'Settle in open position', leader: '5: Right back · 6: Left in place · 7: Right closes', follower: '5: Left back · 6: Right in place · 7: Left closes' },
   'basic-123': { h: '123', g: 'basic', label: 'Closed basic — rock back (leader left)',
@@ -74,6 +76,11 @@ window.SalsaApp.BLOCK_INFO = {
     cue: 'Mambo taps, side by side', leader: '5: Right taps forward · 6: Right steps back · 7: Left taps forward', follower: '5: Left taps forward · 6: Left steps back · 7: Right taps forward' },
   'mambo-123': { h: '123', g: 'enchufla', label: 'Mambo taps side by side',
     cue: 'Mambo taps', leader: '1: Right taps forward · 2: Right steps back · 3: Left taps forward', follower: '1: Left taps forward · 2: Left steps back · 3: Right taps forward' },
+
+  'loca-123': { h: '123', g: 'group', label: 'Pelota Loca — stomp, clap, stomp',
+    cue: 'Stomp · clap · stomp', leader: '1: Stomp · 2: Clap · 3: Stomp (4: clap)', follower: '1: Stomp · 2: Clap · 3: Stomp (4: clap)' },
+  'loca-567': { h: '567', g: 'group', label: 'Pelota Loca — stomp, clap, clap, clap',
+    cue: 'Stomp · clap · clap · clap', leader: '5: Stomp · 6: Clap · 7: Clap (8: clap)', follower: '5: Stomp · 6: Clap · 7: Clap (8: clap)' },
 
   // ---------- Follower turns ----------
   'vacila-123': { h: '123', g: 'turns', label: 'Vacílala — release, 1st walking right turn',
@@ -180,6 +187,8 @@ window.SalsaApp.BLOCK_INFO = {
   // ---------- Partner changes ----------
   'dame-123': { h: '123', g: 'change', label: 'Dame — leader walks to next follower',
     cue: 'Travel to next follower', leader: '1: Left toward next follower · 2: Right · 3: Left arrives at her left side, right hand to her back', follower: '1: Right back · 2: Recover left, turning to the new leader · 3: Right in place' },
+  'directo-123': { h: '123', g: 'change', label: 'Directo — next follower, straight into Guapea',
+    cue: 'Pass on to the next follower', leader: '1: Left toward the next follower, release · 2: Right passes your partner on the outside · 3: Left arrives in front of the new follower, take her right hand', follower: '1: Right back · 2: Recover left, turning to the new leader · 3: Right in place, give him your right hand' },
   'dame2-123': { h: '123', g: 'change', label: 'Dame Dos — leader skips one follower',
     cue: 'Skip one, reach the 2nd follower', leader: '1: Left toward circle · 2: Right passes the 1st follower · 3: Left reaches the 2nd follower', follower: '1: Right back · 2: Recover left, turning to the new leader · 3: Right in place' },
   'release-567': { h: '567', g: 'change', label: 'Release & walk to next follower',

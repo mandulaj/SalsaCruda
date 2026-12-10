@@ -1,17 +1,21 @@
 // Main UI Controller for Rueda Studio (Stages 1, 2 & 3)
 (function () {
-  const { audio, storage, footwork, practice, LEVELS, CATEGORIES, HAND_HOLDS } = window.SalsaApp;
+  const { audio, storage, footwork, practice, music, LEVELS, CATEGORIES, HAND_HOLDS } = window.SalsaApp;
+
+  // With a song loaded the song is the transport: play/pause drives it and the beat clock follows.
+  const togglePlayback = () => (music && music.isActive() ? music.toggle() : audio.toggle());
 
   const ui = {
     mode: 'catalog',        // 'catalog' | 'quiz' | 'caller'
     searchQuery: '',
     statusFilter: 'all',    // 'all' | 'enabled' | 'learning' | 'solid'
-    levelFilter: 'all',     // 'all' | '1' | '2' | '3' | '4'
+    levelFilter: 'all',     // 'all' | '1'..'4' (library level) | 'tq1'..'tq5' (Tanzquotient course)
     categoryFilter: 'all',
     activeFigureId: null,
     manualBeat: 0,
     currentBeat: 0,
-    currentPhrase: 0
+    currentPhrase: 0,
+    phraseBase: 0           // bar counter value when the open figure was opened: it starts at its bar 1
   };
 
   // DOM References
@@ -151,11 +155,47 @@
 
   // A figure card can hold sub-variants (Fly / Línea / Rolín, Setenta classic / short...).
   // The chosen variant overrides summary, steps and animation; id and name stay those of the card.
+  // Merged variants are cached: the animation tells "same figure" by object identity, and a fresh
+  // object on every beat made it restart (and stutter) each beat.
+  const variantCache = new WeakMap();
   function applyVariant(fig, key) {
     const list = fig.variants || [];
     const v = list.find((x) => x.key === key);
     if (!v || v === list[0]) return fig;
-    return { ...fig, ...v, id: fig.id, name: fig.name, variantName: v.name };
+    let byKey = variantCache.get(fig);
+    if (!byKey) variantCache.set(fig, (byKey = {}));
+    if (!byKey[key]) byKey[key] = { ...fig, ...v, id: fig.id, name: fig.name, variantName: v.name };
+    return byKey[key];
+  }
+
+  // Bars counted from the moment the open figure (or variant) was chosen.
+  const relPhrase = (phraseIndex) => Math.max(0, phraseIndex - ui.phraseBase);
+
+  // Jump to a beat; `phraseDelta` moves to the next / previous bar when stepping across 8 | 1.
+  function seekBeat(b, phraseDelta = 0) {
+    const phrase = Math.max(ui.phraseBase, ui.currentPhrase + phraseDelta);
+    ui.manualBeat = b;
+    audio.seekToBeat(b, phrase);
+    if (!audio.isPlaying) syncBeatVisuals(b, phrase); // while playing the engine announces the beat itself
+    else if (music && music.isActive()) music.reanchor();
+  }
+
+  // Jump to a bar of the open figure (0-based) and a beat in it, staying in the current run-through.
+  function seekBar(barIdx, b) {
+    const fig = getActiveFigure();
+    const numBars = fig && fig.steps ? fig.steps.length : 1;
+    const rel = relPhrase(ui.currentPhrase);
+    const phrase = ui.phraseBase + Math.floor(rel / numBars) * numBars + Math.max(0, Math.min(numBars - 1, barIdx));
+    ui.manualBeat = b;
+    audio.seekToBeat(b, phrase);
+    if (!audio.isPlaying) syncBeatVisuals(b, phrase);
+    else if (music && music.isActive()) music.reanchor();
+  }
+
+  // Tempo set by hand. With a song loaded it fine-tunes that song, not the saved drum tempo.
+  function setTempo(bpm) {
+    audio.setBpm(bpm);
+    if (!(music && music.isActive())) storage.setPrefs({ bpm: audio.bpm });
   }
 
   function getActiveFigure() {
@@ -184,7 +224,9 @@
       if (ui.statusFilter === 'learning' && meta.status !== 'learning') return false;
       if (ui.statusFilter === 'solid' && meta.status !== 'solid') return false;
 
-      if (ui.levelFilter !== 'all' && String(fig.level) !== ui.levelFilter) return false;
+      if (ui.levelFilter.startsWith('tq')) {
+        if (String(fig.courseNo || '') !== ui.levelFilter.slice(2)) return false;
+      } else if (ui.levelFilter !== 'all' && String(fig.level) !== ui.levelFilter) return false;
       if (ui.categoryFilter !== 'all' && fig.category !== ui.categoryFilter) return false;
 
       if (q) {
@@ -193,6 +235,7 @@
           meta.customName,
           fig.translation,
           ...(fig.aliases || []),
+          fig.course,
           fig.summary,
           meta.customSummary,
           meta.notes
@@ -236,6 +279,7 @@
         const handLabel = HAND_HOLDS[fig.handHold] || fig.handHold;
 
         const badges = [
+          fig.courseNo ? `<span class="meta-tag meta-course" title="${esc(fig.course)}">🎓 TQ Salsa ${esc(fig.courseNo)}</span>` : '',
           `<span class="meta-tag">${esc(levelInfo.short)}</span>`,
           `<span class="meta-tag">${esc(fig.counts)} cts</span>`,
           `<span class="meta-tag">${esc(handLabel)}</span>`
@@ -273,7 +317,10 @@
   function openFigureDetail(id) {
     const baseFig = getFigureById(id);
     if (!baseFig) return;
-    if (ui.activeFigureId !== id) ui.variantKey = '';
+    if (ui.activeFigureId !== id) {
+      ui.variantKey = '';
+      ui.phraseBase = ui.currentPhrase;
+    }
     ui.activeFigureId = id;
     const fig = applyVariant(baseFig, ui.variantKey);
     const variantList = baseFig.variants || [];
@@ -327,14 +374,14 @@
         return `
           <div class="step-bar-block">
             ${showBarHeader ? `<div class="bar-label">Bar ${barIdx + 1} of ${fig.steps.length}</div>` : ''}
-            <div class="step-half" data-step-bar="${barIdx}" data-step-half="1">
+            <div class="step-half" data-step-bar="${barIdx}" data-step-half="1" role="button" tabindex="0" title="Jump to this part">
               <div class="step-half-head">
                 <span class="count-badge">1 · 2 · 3</span>
                 <span class="step-cue">${esc(bar.c123.cue)}</span>
               </div>
               ${renderRoles(bar.c123)}
             </div>
-            <div class="step-half" data-step-bar="${barIdx}" data-step-half="2">
+            <div class="step-half" data-step-bar="${barIdx}" data-step-half="2" role="button" tabindex="0" title="Jump to this part">
               <div class="step-half-head">
                 <span class="count-badge">5 · 6 · 7</span>
                 <span class="step-cue">${esc(bar.c567.cue)}</span>
@@ -376,6 +423,7 @@
       ${sourcesHtml}
 
       <div class="detail-meta-chips">
+        ${fig.course ? `<span class="meta-tag meta-course" title="Course in which this figure is taught">🎓 ${esc(fig.course)}</span>` : ''}
         <span class="meta-tag">${esc(levelInfo.label)}</span>
         <span class="meta-tag">${esc(catLabel)}</span>
         <span class="meta-tag">Hold: ${esc(handLabel)}</span>
@@ -386,7 +434,7 @@
 
       <section class="trainer-box">
         <div id="detailFootworkContainer">
-          ${footwork.renderHtml(fig, ui.currentBeat, ui.currentPhrase, prefs.role)}
+          ${footwork.renderHtml(fig, ui.currentBeat, relPhrase(ui.currentPhrase), prefs.role)}
         </div>
         ${stepsHtml}
         ${fig.tip ? `<div class="tip-box"><strong>Tip:</strong> ${esc(fig.tip)}</div>` : ''}
@@ -454,6 +502,7 @@
     el.detailBody.querySelectorAll('[data-variant]').forEach((btn) => {
       btn.addEventListener('click', () => {
         ui.variantKey = btn.getAttribute('data-variant');
+        ui.phraseBase = ui.currentPhrase;
         openFigureDetail(fig.id);
       });
     });
@@ -562,7 +611,7 @@
       const fig = getActiveFigure();
       const effectiveBeat = beat > 0 ? beat : ui.manualBeat;
       const numBars = fig && fig.steps ? fig.steps.length : 1;
-      const activeBar = effectiveBeat > 0 ? phraseIndex % numBars : -1;
+      const activeBar = effectiveBeat > 0 ? relPhrase(phraseIndex) % numBars : -1;
       const activeHalf = effectiveBeat >= 1 && effectiveBeat <= 4 ? 1 : effectiveBeat >= 5 && effectiveBeat <= 8 ? 2 : -1;
 
       el.detailBody.querySelectorAll('.step-half').forEach((node) => {
@@ -573,13 +622,8 @@
 
       const fwContainer = document.getElementById('detailFootworkContainer');
       if (fwContainer && fig) {
-        footwork.updateDom(fwContainer, fig, effectiveBeat, phraseIndex, storage.getPrefs().role);
+        footwork.updateDom(fwContainer, fig, effectiveBeat, relPhrase(phraseIndex), storage.getPrefs().role);
       }
-    }
-
-    // Forward beat to Rueda Caller if active
-    if (ui.mode === 'caller' || practice.isCallerActive()) {
-      practice.handleCallerBeat(beat, el.callerView);
     }
   }
 
@@ -589,7 +633,7 @@
       ? '<span class="play-icon">⏸</span>'
       : '<span class="play-icon">▶</span>';
     el.dockBpmSlider.value = audio.bpm;
-    el.dockBpmLabel.textContent = `${audio.bpm} BPM`;
+    el.dockBpmLabel.textContent = `${Math.round(audio.bpm)} BPM`;
 
     const detailPlayBtn = document.getElementById('detailPlayBtn');
     if (detailPlayBtn) {
@@ -598,9 +642,30 @@
     }
     const trainerTitle = el.detailBody.querySelector('.trainer-title');
     if (trainerTitle) {
-      trainerTitle.textContent = `Beat Trainer · ${audio.bpm} BPM`;
+      trainerTitle.textContent = `Beat Trainer · ${Math.round(audio.bpm)} BPM`;
     }
   }
+
+  // Keep the phone screen on while the beat runs (it would lock mid-practice otherwise).
+  let wakeLock = null;
+  function syncWakeLock() {
+    if (!navigator.wakeLock) return;
+    if (audio.isPlaying && !wakeLock && document.visibilityState === 'visible') {
+      navigator.wakeLock
+        .request('screen')
+        .then((lock) => {
+          wakeLock = lock;
+          lock.addEventListener('release', () => {
+            wakeLock = null;
+          });
+          if (!audio.isPlaying) lock.release();
+        })
+        .catch(() => { /* not allowed right now (battery saver, hidden tab) */ });
+    } else if (!audio.isPlaying && wakeLock) {
+      wakeLock.release();
+    }
+  }
+  document.addEventListener('visibilitychange', syncWakeLock);
 
   // ==================== MODALS ====================
   function openModal(id) {
@@ -676,8 +741,13 @@
     audio.subscribe((ev) => {
       if (ev.type === 'beat') {
         syncBeatVisuals(ev.beat, ev.phraseIndex);
+        // The caller counts bars, so it only ever hears beats the engine really played.
+        if (ui.mode === 'caller' || practice.isCallerActive()) {
+          practice.handleCallerBeat(ev.beat, el.callerView);
+        }
       } else if (ev.type === 'state') {
         syncAudioControls();
+        syncWakeLock();
       }
     });
 
@@ -712,6 +782,7 @@
     document.addEventListener('keydown', (e) => {
       const target = e.target;
       const tag = target && target.tagName ? target.tagName.toUpperCase() : '';
+      const isCheckbox = tag === 'INPUT' && target.type === 'checkbox';
       const isTextInput =
         (tag === 'INPUT' && target.type !== 'range' && target.type !== 'checkbox') ||
         tag === 'TEXTAREA' ||
@@ -720,55 +791,57 @@
 
       if (e.key === 'Escape') {
         ['detailModal', 'mixerModal', 'addFigureModal', 'backupModal'].forEach(closeModal);
+        if (music) music.minimise();
         return;
       }
 
       if (isTextInput || e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.code === 'Space') {
+        if (isCheckbox) return; // Space ticks the box, as everywhere else
         e.preventDefault();
-        audio.toggle();
+        if (!e.repeat) togglePlayback();
         return;
       }
 
       const delta = e.shiftKey ? 1 : 5;
       if (e.key === 'ArrowUp' || e.key === '+' || e.key === '=' || e.key === ']') {
         e.preventDefault();
-        const nextBpm = Math.min(210, audio.bpm + delta);
-        audio.setBpm(nextBpm);
-        storage.setPrefs({ bpm: nextBpm });
+        setTempo(Math.min(210, Math.round(audio.bpm) + delta));
         return;
       }
       if (e.key === 'ArrowDown' || e.key === '-' || e.key === '[') {
         e.preventDefault();
-        const nextBpm = Math.max(100, audio.bpm - delta);
-        audio.setBpm(nextBpm);
-        storage.setPrefs({ bpm: nextBpm });
+        setTempo(Math.max(100, Math.round(audio.bpm) - delta));
         return;
       }
 
       const detailOpen = ui.activeFigureId && !el.detailModal.classList.contains('hidden');
       if (detailOpen && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
         e.preventDefault();
-        const cur = ui.manualBeat || ui.currentBeat || 1;
-        const next = e.key === 'ArrowRight' ? (cur % 8) + 1 : ((cur + 6) % 8) + 1;
-        ui.manualBeat = next;
-        audio.seekToBeat(next);
-        syncBeatVisuals(next, ui.currentPhrase);
+        const cur = ui.currentBeat || 1;
+        const fwd = e.key === 'ArrowRight';
+        if (!fwd && cur === 1 && ui.currentPhrase <= ui.phraseBase) return; // already at the very start
+        seekBeat(fwd ? (cur % 8) + 1 : ((cur + 6) % 8) + 1, fwd ? (cur === 8 ? 1 : 0) : cur === 1 ? -1 : 0);
         return;
       }
       if (detailOpen && /^[1-8]$/.test(e.key)) {
         e.preventDefault();
-        const b = Number(e.key);
-        ui.manualBeat = b;
-        audio.seekToBeat(b);
-        syncBeatVisuals(b, ui.currentPhrase);
+        seekBeat(Number(e.key));
         return;
       }
 
       const lower = e.key.toLowerCase();
       if (lower === 's' && ui.cycleSpeed) {
         ui.cycleSpeed();
+        return;
+      }
+      if (lower === 't' && music) {
+        music.tap();
+        return;
+      }
+      if (lower === 'm' && music) {
+        music.togglePanel();
         return;
       }
       if (lower === 'b') {
@@ -796,10 +869,10 @@
     });
 
     // Level chips
-    document.querySelectorAll('#levelFilters .filter-chip').forEach((btn) => {
+    document.querySelectorAll('.filter-chip[data-level]').forEach((btn) => {
       btn.addEventListener('click', () => {
         ui.levelFilter = btn.getAttribute('data-level');
-        document.querySelectorAll('#levelFilters .filter-chip').forEach((b) => b.classList.toggle('active', b === btn));
+        document.querySelectorAll('.filter-chip[data-level]').forEach((b) => b.classList.toggle('active', b === btn));
         renderCatalog();
       });
     });
@@ -821,7 +894,7 @@
       document.querySelectorAll('.tab-btn').forEach((b) => {
         b.classList.toggle('active', b.getAttribute('data-status-filter') === 'all');
       });
-      document.querySelectorAll('#levelFilters .filter-chip').forEach((b) => {
+      document.querySelectorAll('.filter-chip[data-level]').forEach((b) => {
         b.classList.toggle('active', b.getAttribute('data-level') === 'all');
       });
       renderCatalog();
@@ -843,13 +916,23 @@
       }
     });
 
+    // Step descriptions double as a scrubber: tap a half-bar to jump the count and the dancers there.
+    const jumpToStep = (node) => {
+      seekBar(Number(node.getAttribute('data-step-bar')), node.getAttribute('data-step-half') === '2' ? 5 : 1);
+    };
+    el.detailBody.addEventListener('click', (e) => {
+      const node = e.target.closest('.step-half');
+      if (node && !String(window.getSelection && window.getSelection()).trim()) jumpToStep(node);
+    });
+    el.detailBody.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('step-half')) jumpToStep(e.target);
+    });
+
     // Dock Beat Controls
-    el.dockPlayBtn.addEventListener('click', () => audio.toggle());
+    el.dockPlayBtn.addEventListener('click', togglePlayback);
 
     el.dockBpmSlider.addEventListener('input', (e) => {
-      const bpm = Number(e.target.value);
-      audio.setBpm(bpm);
-      storage.setPrefs({ bpm });
+      setTempo(Number(e.target.value));
     });
 
     el.dockMixerBtn.addEventListener('click', () => openModal('mixerModal'));
@@ -869,10 +952,7 @@
     el.dockBeatDots.addEventListener('click', (e) => {
       const dot = e.target.closest('[data-beat]');
       if (!dot) return;
-      const b = Number(dot.getAttribute('data-beat'));
-      ui.manualBeat = b;
-      audio.seekToBeat(b);
-      syncBeatVisuals(b, ui.currentPhrase);
+      seekBeat(Number(dot.getAttribute('data-beat')));
     });
 
     // Mixer controls
@@ -898,9 +978,7 @@
 
     el.mixerModal.querySelectorAll('[data-bpm]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const bpm = Number(btn.getAttribute('data-bpm'));
-        audio.setBpm(bpm);
-        storage.setPrefs({ bpm });
+        setTempo(Number(btn.getAttribute('data-bpm')));
       });
     });
 
@@ -998,6 +1076,7 @@
         try {
           storage.importJson(String(reader.result || ''));
           initPrefs();
+          if (music) music.refresh();
           renderCatalog();
           el.backupStatus.style.color = 'var(--green)';
           el.backupStatus.textContent = 'Backup imported successfully!';

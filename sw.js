@@ -1,4 +1,4 @@
-const CACHE_NAME = 'salsacruda-v9';
+const CACHE_NAME = 'salsacruda-v10';
 const ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const ASSETS = [
   './js/storage.js',
   './js/footwork.js',
   './js/practice.js',
+  './js/music.js',
   './js/app.js',
   './assets/bmc-button.png'
 ];
@@ -33,6 +34,8 @@ self.addEventListener('activate', (event) => {
 // Network-first strategy: always get latest version when online, fall back to cache offline
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  // Only the app's own files are cached; YouTube and other outside requests go straight to the network.
+  if (new URL(event.request.url).origin !== self.location.origin) return;
   event.respondWith(
     fetch(event.request)
       .then((resp) => {

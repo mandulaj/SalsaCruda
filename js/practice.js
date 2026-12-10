@@ -345,10 +345,9 @@ window.SalsaApp = window.SalsaApp || {};
     callerState.justCalled = false;
     callerState.history = [];
 
-    audio.resetPhrase();
-    if (!audio.isPlaying) {
-      audio.start();
-    }
+    // Full restart, so no beat queued by an earlier run is counted as the first bar.
+    audio.stop();
+    audio.start(true);
     speakCall('¡Guapea!');
     renderCaller(container);
   }
@@ -394,10 +393,9 @@ window.SalsaApp = window.SalsaApp || {};
     }
 
     // Call the next figure on beat 5 of the final bar (just like a real Rueda cantante!)
-    const neededBars =
-      callerState.currentFig && callerState.currentFig.counts === 16
-        ? Math.max(2, callerState.barsPerCall)
-        : callerState.barsPerCall;
+    // Never cut a figure short: wait for whole repeats of it, at least as long as the chosen call spacing.
+    const figBars = Math.max(1, Math.round(((callerState.currentFig && callerState.currentFig.counts) || 8) / 8));
+    const neededBars = Math.ceil(Math.max(callerState.barsPerCall, figBars) / figBars) * figBars;
 
     if (beat === 5 && callerState.barsElapsed >= neededBars && !callerState.nextFig) {
       const next = pickCallerFigure();

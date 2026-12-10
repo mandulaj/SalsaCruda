@@ -10,10 +10,13 @@ window.SalsaApp = window.SalsaApp || {};
     userFigures: {},
     // User-created custom figures (same shape as catalog figures + isCustom: true)
     customFigures: [],
+    // Songs for the embedded YouTube player: { id, title, bpm?, anchor?: { t, pos }, blocked? }
+    playlist: [],
     prefs: {
       role: 'both',      // 'both' | 'leader' | 'follower'
       bpm: 155,
       clave: '2-3',      // '2-3' | '3-2'
+      songDrums: false,  // keep the synth drums audible while a song plays
       instruments: {
         clave: true,
         conga: true,
@@ -61,6 +64,25 @@ window.SalsaApp = window.SalsaApp || {};
       });
   }
 
+  function sanitizePlaylist(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set();
+    return list
+      .filter((s) => s && typeof s === 'object' && typeof s.id === 'string' && /^[\w-]{11}$/.test(s.id))
+      .filter((s) => !seen.has(s.id) && seen.add(s.id))
+      .slice(0, 500)
+      .map((s) => {
+        const out = { id: s.id, title: typeof s.title === 'string' ? s.title.slice(0, 200) : '' };
+        const bpm = Number(s.bpm);
+        if (bpm >= 70 && bpm <= 250) out.bpm = bpm;
+        if (out.bpm && s.anchor && Number.isFinite(Number(s.anchor.t)) && Number.isFinite(Number(s.anchor.pos))) {
+          out.anchor = { t: Number(s.anchor.t), pos: Number(s.anchor.pos) };
+        }
+        if (s.blocked) out.blocked = true;
+        return out;
+      });
+  }
+
   function load() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -70,6 +92,7 @@ window.SalsaApp = window.SalsaApp || {};
         version: 1,
         userFigures: sanitizeUserFigures(parsed.userFigures),
         customFigures: sanitizeCustomFigures(parsed.customFigures),
+        playlist: sanitizePlaylist(parsed.playlist),
         prefs: {
           ...DEFAULT_STATE.prefs,
           ...(parsed.prefs || {}),
@@ -141,6 +164,16 @@ window.SalsaApp = window.SalsaApp || {};
     return state.prefs;
   }
 
+  function getPlaylist() {
+    return state.playlist;
+  }
+
+  function setPlaylist(list) {
+    state.playlist = sanitizePlaylist(list);
+    save();
+    return state.playlist;
+  }
+
   function getAllFigures() {
     const builtIn = window.SalsaApp.FIGURES || [];
     return [...state.customFigures, ...builtIn];
@@ -202,6 +235,7 @@ window.SalsaApp = window.SalsaApp || {};
       version: 1,
       userFigures: sanitizeUserFigures(parsed.userFigures),
       customFigures: sanitizeCustomFigures(parsed.customFigures),
+        playlist: sanitizePlaylist(parsed.playlist),
       prefs: {
         ...DEFAULT_STATE.prefs,
         ...(parsed.prefs || {}),
@@ -238,6 +272,8 @@ window.SalsaApp = window.SalsaApp || {};
     cycleStatus,
     getPrefs,
     setPrefs,
+    getPlaylist,
+    setPlaylist,
     getAllFigures,
     addCustomFigure,
     deleteCustomFigure,

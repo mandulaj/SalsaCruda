@@ -54,6 +54,16 @@
         <button class="tab-btn" data-status-filter="solid">Solid <span class="count" id="countSolid">0</span></button>
       </nav>
 
+      <div class="filter-strip tq-strip" aria-label="Filter by Tanzquotient course">
+        <span class="tq-label" title="Figures taught in the Tanzquotient Cuban salsa courses">🎓 Tanzquotient</span>
+        <div class="chip-scroll">
+          <button class="filter-chip tq-chip" data-level="tq1" title="Taught in Tanzquotient Salsa 1">Salsa 1</button>
+          <button class="filter-chip tq-chip" data-level="tq2" title="Taught in Tanzquotient Salsa 2">Salsa 2</button>
+          <button class="filter-chip tq-chip" data-level="tq3" title="Taught in Tanzquotient Salsa 3">Salsa 3</button>
+          <button class="filter-chip tq-chip" data-level="tq4" title="Taught in Tanzquotient Salsa 4">Salsa 4</button>
+          <button class="filter-chip tq-chip" data-level="tq5" title="Taught in Tanzquotient Salsa 5">Salsa 5</button>
+        </div>
+      </div>
       <div class="filter-strip">
         <div class="chip-scroll" id="levelFilters" aria-label="Filter by level">
           <button class="filter-chip active" data-level="all">All Levels</button>
@@ -119,9 +129,45 @@
           <input id="dockBpmSlider" type="range" min="100" max="210" step="1" value="155" aria-label="Tempo BPM" />
           <span id="dockBpmLabel" class="bpm-label">155 BPM</span>
         </div>
+        <button id="dockMusicBtn" class="dock-mixer-btn dock-music-btn" title="Songs: play your YouTube playlist (M)" aria-label="Open song player" aria-controls="musicPanel" aria-expanded="false">🎵</button>
       </div>
     </div>
   </footer>
+
+  <!-- Song player: YouTube playlist in an embedded player, sits above the beat dock -->
+  <aside id="musicPanel" class="music-panel" data-state="hidden" aria-label="Song player">
+    <div class="music-head">
+      <strong>🎵 Songs</strong>
+      <span id="musicNow" class="music-now">No song loaded</span>
+      <button id="musicCloseBtn" class="close-btn" type="button" aria-label="Minimise song player">&times;</button>
+    </div>
+    <div class="music-video">
+      <div id="musicPlayer"></div>
+      <p id="musicVideoHint" class="music-video-hint">Add a song below, then tap it to play it here.</p>
+      <button id="musicExpandBtn" class="music-expand-btn" type="button" title="Show playlist" aria-label="Show playlist">⤢</button>
+    </div>
+    <div class="music-body">
+      <div class="music-controls">
+        <button id="musicPrev" class="music-ctl" type="button" title="Previous song" aria-label="Previous song">⏮</button>
+        <button id="musicToggle" class="music-ctl" type="button" title="Play / pause song (Space)" aria-label="Play or pause song">▶</button>
+        <button id="musicNext" class="music-ctl" type="button" title="Next song" aria-label="Next song">⏭</button>
+        <button id="musicStop" class="music-ctl" type="button" title="Stop song and go back to the drums" aria-label="Stop song">⏹</button>
+        <label class="check-pill music-drums"><input type="checkbox" id="musicDrums" /> Drums over song</label>
+      </div>
+      <div class="music-sync">
+        <button id="musicTap" class="btn secondary" type="button" title="Tap on every beat of the song (T)">👆 Tap beat</button>
+        <button id="musicOne" class="btn secondary" type="button" title="Press when the song is on a count of one">① This is 1</button>
+        <span id="musicSyncInfo" class="music-sync-info" aria-live="polite"></span>
+      </div>
+      <form id="musicAddForm" class="music-add">
+        <input id="musicInput" type="text" autocomplete="off" placeholder="Paste YouTube link (song or playlist), or type to search" aria-label="YouTube link or search words" />
+        <button class="btn primary" type="submit">Add</button>
+        <button class="btn secondary" type="button" id="musicSearch" title="Search YouTube in a new tab">Search ↗</button>
+      </form>
+      <p id="musicStatus" class="music-status" aria-live="polite"></p>
+      <ol id="musicList" class="music-list"></ol>
+    </div>
+  </aside>
 
   <!-- Rhythm Mixer Popover Modal -->
   <div id="mixerModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mixerTitle">
@@ -164,6 +210,7 @@
             <span><kbd>←</kbd> / <kbd>→</kbd> or <kbd>1</kbd>–<kbd>8</kbd> Step beat</span>
             <span><kbd>B</kbd> / <kbd>L</kbd> / <kbd>F</kbd> Both / Lead / Follow</span>
             <span><kbd>S</kbd> Slow motion 1× / ½× / ¼×</span>
+            <span><kbd>M</kbd> Song player · <kbd>T</kbd> Tap the beat</span>
           </div>
         </div>
       </div>
@@ -292,6 +339,7 @@
   <script src="js/storage.js" defer></script>
   <script src="js/footwork.js" defer></script>
   <script src="js/practice.js" defer></script>
+  <script src="js/music.js" defer></script>
   <script src="js/app.js" defer></script>
 </body>
 </html>

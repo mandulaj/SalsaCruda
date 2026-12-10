@@ -44,6 +44,7 @@ window.SalsaApp.HAND_HOLDS = {
   const RC = (path, title) => ({ title: title || 'rueda.casino', url: 'https://rueda.casino/' + path });
   const SS = (path) => ({ title: 'salsaselfie.com', url: 'https://salsaselfie.com/' + path });
   const SEA = { title: 'Seattle Rueda call list (PDF)', url: 'https://seattlerueda.com/wp-content/uploads/2008/06/Seattle-Rueda-Call-List.pdf' };
+  const TQ = (n, label) => ({ title: 'Tanzquotient — ' + label, url: 'https://tanzquotient.org/en/courses/' + n + '/detail/' });
   const BAU = { title: 'bauwens.dev — Casino: sencilla & vacílala', url: 'https://bauwens.dev/posts/tutorials/dancing/2024-12-28-Casino-sencilla-vacilala' };
 
   const DQN = ['dqn-123', 'dqn-567'];
@@ -122,7 +123,7 @@ window.SalsaApp.HAND_HOLDS = {
       sources: [SEA, DIT, RW('Bulla')]
     },
     {
-      id: 'fly', name: 'Fly · Línea · Rolín', aliases: ['Un Fly', 'Una Línea', 'Rolling', 'Los Tres', 'Festival de Fly'], translation: 'Fly ball / line drive / ground ball (baseball)',
+      id: 'fly', name: 'Fly · Línea · Rolín', aliases: ['Coge Fly', 'Coge Línea', 'Coge Rolling', 'Un Fly', 'Una Línea', 'Rolling', 'Los Tres', 'Festival de Fly'], translation: 'Fly ball / line drive / ground ball (baseball)',
       level: 1, category: 'group-call', handHold: 'open', buildsOn: ['guapea'],
       summary: 'Baseball clap calls over Guapea: on beat 1 everyone releases and claps once — Fly high above the head, Línea at hip height, Rolín just above the floor. Guapea resumes on 5.',
       anim: ['fly-123', 'guapea-567'],
@@ -131,7 +132,7 @@ window.SalsaApp.HAND_HOLDS = {
       variants: [
         { key: 'fly', name: 'Fly (high)' },
         { key: 'linea', name: 'Línea (middle)', anim: ['linea-123', 'guapea-567'], summary: 'Same as Fly, but the single clap on beat 1 is at hip height — a line drive.' },
-        { key: 'rolin', name: 'Rolín (low)', anim: ['rolin-123', 'guapea-567'], summary: 'Same as Fly, but the single clap on beat 1 is low, just above the floor — scooping up a ground ball. Bend the knees, not the back.' },
+        { key: 'rolin', name: 'Rolín / Rolling (low)', anim: ['rolin-123', 'guapea-567'], summary: 'Same as Fly, but the single clap on beat 1 is low, just above the floor — scooping up a ground ball. Bend the knees, not the back.' },
         { key: 'tres', name: 'Los Tres', anim: ['tres-123', 'guapea-567'], summary: 'All three baseball claps in a row: high on 1, middle on 2, low on 3, then Guapea again on 5. Also called Festival de Fly.' }
       ]
     },
@@ -168,7 +169,7 @@ window.SalsaApp.HAND_HOLDS = {
       sources: [RC('abaco/beginner/', 'rueda.casino — beginner figures'), SEA, WB()]
     },
     {
-      id: 'enchufla', name: 'Enchufla', aliases: ['Enchufa', 'Plug In', 'Enchufla y Dame'], translation: 'Plug in / connect',
+      id: 'enchufla', name: 'Enchufla', aliases: ['Enchufa', 'Plug In', 'Enchufla y Dame', 'Enchufla con Dile Que No'], translation: 'Plug in / connect',
       level: 1, category: 'enchufla', handHold: 'open', buildsOn: ['guapea', 'dile-que-no'],
       summary: 'Follower turns left under the leader’s raised left arm as partners trade places (1-2-3); in a Rueda the leaders then walk on to the next follower (5-6-7) and finish with Dile Que No.',
       anim: ['enchufla-123', 'release-567', ...DQN],
@@ -176,7 +177,7 @@ window.SalsaApp.HAND_HOLDS = {
       sources: [DIT, WB('Enchufa'), SEA, RW('Enchufla')],
       variants: [
         { key: 'dame', name: 'Rueda (next partner)' },
-        { key: 'quedate', name: 'Y quédate (same partner)', anim: ['enchufla-123', 'settle-567', ...DQN], summary: 'Enchufla y quédate: trade places on 1-2-3, stay with your own partner, then Dile Que No brings her back to your left.' }
+        { key: 'quedate', name: 'Con Dile Que No · quédate (same partner)', anim: ['enchufla-123', 'settle-567', ...DQN], summary: 'Enchufla y quédate: trade places on 1-2-3, stay with your own partner, then Dile Que No brings her back to your left.' }
       ]
     },
 
@@ -201,7 +202,7 @@ window.SalsaApp.HAND_HOLDS = {
       id: 'enchufla-con-mambo', name: 'Enchufla con Mambo', aliases: ['Enchufla y Mambo'], translation: 'Enchufla with mambo',
       level: 2, category: 'enchufla', handHold: 'open', buildsOn: ['enchufla'],
       summary: 'Full Enchufla, then partners stand side by side and do 8 counts of mambo taps (leader starts with the right foot, follower with the left), then Dame.',
-      anim: ['enchufla-123', 'mambo-567', 'mambo-123', 'mambo-567', ...DAME],
+      anim: ['enchufla-123', 'settle-567', 'mambo-123', 'mambo-567', ...DAME],
       tip: 'Tap pattern differs by school: tap-step four times, or "tap, tap, tap-tap-tap".',
       sources: [RW('Enchufla_con_Mambo'), DIT]
     },
@@ -215,11 +216,45 @@ window.SalsaApp.HAND_HOLDS = {
     },
     {
       id: 'vacilala', name: 'Vacílala', aliases: ['Vacila', 'Vacílala Sencilla'], translation: 'Check her out',
-      level: 2, category: 'turns', handHold: 'open', buildsOn: ['guapea', 'dile-que-no'],
+      level: 1, category: 'turns', handHold: 'open', buildsOn: ['guapea', 'dile-que-no'],
       summary: 'The leader pulls and releases on 1-2; the follower walks two free clockwise turns across his front to his right side, is caught on 7, then Dile Que No.',
       anim: ['vacila-123', 'vacila-567', ...DQN],
       tip: 'The leader preps with the left hand into the circle on 7, then pulls it left and lets go. Some schools teach a single turn.',
       sources: [RW('Vacilala'), DIT, BAU]
+    },
+    {
+      id: 'vuelta-derecha', name: 'Vuelta a la Derecha', aliases: ['Vuelta', 'Right Turn', 'Giro a la Derecha'], translation: 'Turn to the right',
+      level: 1, category: 'turns', handHold: 'open', buildsOn: ['guapea'],
+      summary: 'Right turn for the follower: after the Guapea rock on 1-2-3 the leader raises his left hand and she turns right on the spot under it on 5-6-7.',
+      anim: ['guapea-123', 'vuelta-567'],
+      animExact: false,
+      tip: 'The course page only says "right turn for followers"; turning on 5-6-7 under the left arm is the usual form (salsaselfie: the classic Vuelta on 5-6-7).',
+      sources: [TQ(102150, 'Salsa 2 entry requirements'), SS('2021/07/11/cuban-salsa-giro-habanero/')]
+    },
+    {
+      id: 'enchufla-para-siempre', name: 'Enchufla para Siempre', aliases: ['Enchufla Continuado', 'Sencilla Continuado'], translation: 'Enchufla forever',
+      level: 1, category: 'enchufla', handHold: 'open', buildsOn: ['enchufla'],
+      summary: 'Enchuflas in a row: her left turn on 1-2-3, his turn under the arm on 5-6-7, again and again until the leader ends it with a normal Enchufla and Dile Que No. The course page describes it only as "multiple left turns"; this sequence follows the "sencilla continuado" described by bauwens.dev.',
+      anim: ['enchufla-123', 'alarde-567', 'enchufla-123', 'alarde-567', 'enchufla-123', 'settle-567', ...DQN],
+      animExact: false,
+      tip: 'Shown with two repeats; dance as many as you like.',
+      sources: [TQ(102150, 'Salsa 2 entry requirements'), BAU], verified: false
+    },
+    {
+      id: 'directo', name: 'Directo', aliases: ['Dame Directo', 'Al Directo'], translation: 'Direct',
+      level: 3, category: 'partner-change', handHold: 'open', buildsOn: ['guapea', 'dame'],
+      summary: 'Partner change without Dile Que No: on 1-2-3 the leader passes his partner on the outside and goes straight to the next follower, on 5-6-7 they are already in Guapea.',
+      anim: ['directo-123', 'guapea-567'],
+      tip: 'Leaders push off her left hand with the right as they pass (German Wikibooks).',
+      sources: [SEA, DEWB(2), RW('Al_Directo'), TQ(102169, 'Salsa 4 entry requirements')]
+    },
+    {
+      id: 'pelota-loca', name: 'Pelota Loca', aliases: ['Crazy Ball'], translation: 'Crazy ball',
+      level: 3, category: 'partner-change', handHold: 'open', buildsOn: ['pelota', 'enchufla'],
+      summary: 'Enchufla for 8, then stomp-clap-stomp-clap, stomp-clap-clap-clap on beats 1 to 8, then Dame to the next follower.',
+      anim: ['enchufla-123', 'settle-567', 'loca-123', 'loca-567', ...DAME],
+      tip: 'The claps on 4 and 8 fall on the pause, which is what makes it "crazy".',
+      sources: [DIT, WB('Pelota_Loca'), TQ(102169, 'Salsa 4 entry requirements')]
     },
     {
       id: 'vacila-con-ella', name: 'Vacílense los Dos', aliases: ['Vacila con Ella', 'Vacílense'], translation: 'Both show off',
@@ -239,7 +274,7 @@ window.SalsaApp.HAND_HOLDS = {
     },
     {
       id: 'sacala', name: 'Sácala', aliases: ['Take Her Out'], translation: 'Take her out',
-      level: 2, category: 'turns', handHold: 'closed', buildsOn: ['exhibela', 'dile-que-no'],
+      level: 3, category: 'turns', handHold: 'closed', buildsOn: ['exhibela', 'dile-que-no'],
       summary: 'From side-by-side position the leader takes the follower out into the circle and straight back to his right side, staying facing the centre himself; a longer, showier Exhíbela. Resolves with Dile Que No.',
       anim: ['sacala-123', 'sacala-567', ...DQN],
       tip: 'Usually led with the right hand; the leader does not turn.',
@@ -247,7 +282,7 @@ window.SalsaApp.HAND_HOLDS = {
     },
     {
       id: 'prima', name: 'Prima', aliases: ['Adiós', 'La Prima'], translation: 'Cousin (Miami: Goodbye)',
-      level: 2, category: 'partner-change', handHold: 'open', buildsOn: ['guapea', 'dame'],
+      level: 3, category: 'partner-change', handHold: 'open', buildsOn: ['guapea', 'dame'],
       summary: 'From Guapea the leader pulls the follower into an embrace on 3 with the joined hands raised, the couple turn half to the right together, then the leader ducks out under the raised arm and Dames to the next follower.',
       anim: ['prima-123', 'prima-567', ...DAME],
       tip: 'Cuban schools say Prima, Miami says Adiós — same figure.',
@@ -255,20 +290,20 @@ window.SalsaApp.HAND_HOLDS = {
     },
     {
       id: 'prima-con-la-hermana', name: 'Prima con la Hermana', aliases: ['Adiós con la Hermana', 'Prima y Hermana'], translation: 'Cousin with the sister',
-      level: 2, category: 'enchufla', handHold: 'open', buildsOn: ['prima', 'enchufla'],
+      level: 3, category: 'enchufla', handHold: 'open', buildsOn: ['prima', 'enchufla'],
       summary: 'Prima, but instead of leaving, the leader turns right under the raised arm to face his partner, then a normal Enchufla and on to the next follower (some schools: Dile Que No with the same partner).',
       anim: ['prima-123', 'prima-567', 'under-123', 'settle-567', 'enchufla-123', 'release-567', ...DQN],
       tip: '"La hermana" is the Enchufla.',
       sources: [RW('Prima_con_Hermana'), RC('vocabulary/prima-con-la-hermana/', 'rueda.casino — prima con la hermana'), DIT]
     },
     {
-      id: 'adios-con-la-hermana', name: 'Prima con la Familia', aliases: ['La Familia', 'Prima con la Tía'], translation: 'Cousin with the family',
-      level: 2, category: 'enchufla', handHold: 'open', buildsOn: ['prima-con-la-hermana'],
+      id: 'adios-con-la-hermana', name: 'Prima con la Familia', aliases: ['La Familia', 'Familia', 'Prima con la Tía', 'Prima y la Hermana y la Tía'], translation: 'Cousin with the family',
+      level: 3, category: 'enchufla', handHold: 'open', buildsOn: ['prima-con-la-hermana'],
       summary: 'Prima con la Hermana, then after the Enchufla the leader hooks elbows with his partner and they walk a full circle around each other for 8 counts before the Dame.',
       anim: ['prima-123', 'prima-567', 'under-123', 'settle-567', 'enchufla-123', 'settle-567', 'walk-123', 'walk-567', ...DAME],
       animExact: false,
-      tip: 'Which elbows hook and which way the circle goes is not written down anywhere — follow your teacher.',
-      sources: [RW('Prima')]
+      tip: 'Seattle list: lock arms and walk around left to right, waving the free (outer) hand. That list counts 32 for the whole figure, this version 40 — follow your teacher on the timing.',
+      sources: [RW('Prima_con_Familia'), SEA, DEWB(3)]
     },
     {
       id: 'sombrero', name: 'Sombrero', aliases: ['Hat', 'El Sombrero'], translation: 'Hat',
@@ -280,7 +315,7 @@ window.SalsaApp.HAND_HOLDS = {
     },
     {
       id: 'sombrero-doble', name: 'Sombrero Doble', aliases: ['Double Hat'], translation: 'Double hat',
-      level: 2, category: 'arm-lock', handHold: 'crossed', buildsOn: ['sombrero'],
+      level: 3, category: 'arm-lock', handHold: 'crossed', buildsOn: ['sombrero'],
       summary: 'Sombrero to the leader’s right, then the follower is sent back across with a left turn into a mirrored sombrero on his left, then turned right back to his right side into the final hat, and Dile Que No. Not simply two Sombreros in a row.',
       anim: [...SOMBRERO, 'dqn-123', 'crossleft-567', 'sombrero-123', 'hat1-567', ...DQN],
       animExact: false,
@@ -293,15 +328,16 @@ window.SalsaApp.HAND_HOLDS = {
       summary: 'The signature Cuban figure: two-hand right turn walking the follower into a hammerlock (8), two-hand Enchufla out of it with the leader passing under his own right arm (8), a second Enchufla (8), then Dile Que No.',
       anim: [...HAMMER, 'enchufla2h-123', 'alarde-567', 'enchufla-123', 'settle-567', ...DQN],
       tip: 'The hammerlock takes the whole first 8: turn on 1-2-3, walk around on 5-6-7. Keep the right hand low at her hip.',
-      sources: [RW('Setenta'), SS('2018/12/28/cuban-salsa-setenta-70/'), DIT, BAU],
+      sources: [RW('Setenta'), SS('2018/12/28/cuban-salsa-setenta-70/'), DIT, BAU, DEWB(4)],
       variants: [
-        { key: 'classic', name: 'Classic (3 eights)' },
+        { key: 'classic', name: 'Full version (3 eights + Dile Que No)' },
+        { key: 'simple', name: 'Simple (one Enchufla)', anim: [...HAMMER, 'enchufla2h-123', 'settle-567', ...DQN], summary: 'Setenta simple, the three-bar form: two-hand right turn into the hammerlock (8), one two-hand Enchufla out of it (8), then Dile Que No.' },
         { key: 'alarde', name: 'Con Alarde (short)', anim: [...HAMMER, 'enchufla2h-123', 'alardeshort-567', ...DQN], summary: 'Setenta con Alarde, the equally common short form: hammerlock (8), two-hand Enchufla, then the leader drapes his right hand over his own head and goes straight to Dile Que No — no second Enchufla.' }
       ]
     },
     {
       id: 'coca-cola', name: 'Coca-Cola', aliases: ['Dile Que No con Coca-Cola', 'Left Turn'], translation: 'Coca-Cola',
-      level: 2, category: 'turns', handHold: 'closed', buildsOn: ['dile-que-no'],
+      level: 3, category: 'turns', handHold: 'closed', buildsOn: ['dile-que-no'],
       summary: 'Dile Que No with a travelling left (counter-clockwise) turn for the follower on 5-6-7, under the leader’s left arm or led from the shoulder; she ends back at his right side and a second, plain Dile Que No finishes it.',
       anim: ['dqn-123', 'coca-567', ...DQN],
       tip: 'In Cuban salsa "Coca-Cola" is the general word for a follower’s left turn.',
@@ -325,16 +361,20 @@ window.SalsaApp.HAND_HOLDS = {
       sources: [RW('Evelyn_de_Cuba'), SS('2020/11/29/cuban-salsa-el-dedo-por-abajo/')]
     },
     {
-      id: 'dedo', name: 'El Dedo', aliases: ['Dedo', 'Pinky'], translation: 'The (little) finger',
-      level: 2, category: 'enchufla', handHold: 'crossed', buildsOn: ['vacilala', 'enchufla'],
+      id: 'dedo', name: 'El Dedo', aliases: ['Dedo', 'Dedo por Arriba', 'Dedo pa’rriba', 'Pinky'], translation: 'The (little) finger',
+      level: 3, category: 'enchufla', handHold: 'crossed', buildsOn: ['vacilala', 'enchufla'],
       summary: 'Right-to-right figure: the follower’s travelling right turn around the leader, right-to-right Enchufla, the leader’s hook turn switching hands behind his back, a second Enchufla, then Dile Que No.',
       anim: ['dedo-123', 'dedowalk-567', 'enchuflaR-123', 'hook-567', 'enchufla-123', 'settle-567', ...DQN],
       tip: 'The caller’s hand signal is a raised little finger. Some schools have the leader walk under the arm instead of the hook turn.',
-      sources: [WB('El_Dedo'), RW('El_Dedo'), RC('figure/casino/el-dedo/', 'rueda.casino — el dedo'), BAU]
+      sources: [WB('El_Dedo'), RW('El_Dedo'), RC('figure/casino/el-dedo/', 'rueda.casino — el dedo'), BAU],
+      variants: [
+        { key: 'abajo', name: 'Hook turn (hands low)' },
+        { key: 'arriba', name: 'Por arriba (under the arm)', animExact: false, anim: ['dedo-123', 'dedowalk-567', 'enchuflaR-123', 'under-567', 'enchufla-123', 'settle-567', ...DQN], summary: 'Dedo por arriba: as El Dedo, but instead of the hook turn with the hands low behind his back the leader turns under the raised arm. This is the version named in the Tanzquotient syllabus; the exact hand path is not published, so the animation is an approximation.' }
+      ]
     },
     {
-      id: 'montana', name: 'Montaña', aliases: ['Mountain', 'La Montaña'], translation: 'Mountain',
-      level: 2, category: 'arm-lock', handHold: 'crossed', buildsOn: ['sombrero', 'dedo', 'enchufla'],
+      id: 'montana', name: 'Montaña', aliases: ['Mountain', 'La Montaña', 'Dedo (Montaña)'], translation: 'Mountain',
+      level: 3, category: 'arm-lock', handHold: 'crossed', buildsOn: ['sombrero', 'dedo', 'enchufla'],
       summary: 'El Dedo with two hands in a crossed hold: Sombrero-style right turn without the hat, two-hand Enchufla, the leader’s hook turn under the joined arms, a second two-hand Enchufla finishing in the Sombrero, then Dile Que No.',
       anim: ['dedoX-123', 'dedowalkX-567', 'enchuflaX-123', 'hookup-567', 'enchuflaX-123', 'hatpose-567', ...DQN],
       tip: 'The arms rise and fall four times — that is the "mountain".',
@@ -343,11 +383,11 @@ window.SalsaApp.HAND_HOLDS = {
     {
       id: 'caminala', name: 'Camínala', aliases: ['Walk Her'], translation: 'Walk her',
       level: 2, category: 'turns', handHold: 'closed', buildsOn: ['dile-que-no'],
-      summary: 'Leader walks the follower across in front of him and back before resolving into Dile Que No. No published description of this as a standard call was found — "camina" normally means the walking-Rueda structure.',
+      summary: 'Walking call. Seattle call list: the circle rotates counter-clockwise, the leaders touching their own follower’s hand on 5 and the hand of the follower on their right on 3. The animation below does not show that yet — it is a placeholder walk.',
       anim: ['paseo-123', 'paseo-567', ...DQN],
       animExact: false,
       tip: 'Check with your teacher what this call means in your school.',
-      sources: [], verified: false
+      sources: [SEA]
     },
     {
       id: 'paseala', name: 'Paséala', aliases: ['Stroll Her', 'Cruzado Lateral'], translation: 'Stroll her',
@@ -375,14 +415,14 @@ window.SalsaApp.HAND_HOLDS = {
       sources: [RW('Cero'), DEWB(), RC('figure/rueda-de-casino/cero/', 'rueda.casino — cero')]
     },
     {
-      id: 'pelota', name: 'Pelota', aliases: ['Pelota Uno', 'Pelota Dos', 'Pelota Tres'], translation: 'Ball (baseball)',
+      id: 'pelota', name: 'Pelota', aliases: ['Pelota Una', 'Pelota Uno', 'Pelota Dos', 'Pelota Tres'], translation: 'Ball (baseball)',
       level: 2, category: 'partner-change', handHold: 'open', buildsOn: ['enchufla', 'dame'],
       summary: 'Enchufla with a clap: turn the follower on 1-2-3, release, and clap once on 7 while walking to the next follower, then Dile Que No with the new partner.',
       anim: ['enchufla-123', 'releaseclap-567', ...DQN],
       tip: 'US variant: stamp on 1 and 3, clap on 5 and 7 after the Enchufla.',
       sources: [RC('vocabulary/pelota/', 'rueda.casino — pelota'), RW('Pelota_Uno'), DEWB(3), WB('Pelota')],
       variants: [
-        { key: 'uno', name: 'Uno (1 clap)' },
+        { key: 'uno', name: 'Una (1 clap)' },
         { key: 'dos', name: 'Dos (2 claps)', summary: 'Pelota Dos: Enchufla, then two claps on 7-8 while walking to the next follower, Dile Que No.' },
         { key: 'tres', name: 'Tres (3 claps)', summary: 'Pelota Tres: Enchufla, then three claps on 7-8-1 while walking to the next follower, Dile Que No.' }
       ]
@@ -393,7 +433,7 @@ window.SalsaApp.HAND_HOLDS = {
       id: 'setenta-complicado', name: 'Setenta Complicado', aliases: ['70 Complicado'], translation: 'Complicated seventy',
       level: 3, category: 'arm-lock', handHold: 'two-hands', buildsOn: ['setenta', 'enchufla'],
       summary: 'Setenta hammerlock, then instead of unwinding in front the leader passes the follower behind his back (back-to-back) and turns right under his own left arm to face her; two-hand Enchufla, Dile Que No.',
-      anim: [...HAMMER, 'alarde-567', 'hookup-567', 'enchufla2h-123', 'settle-567', ...DQN],
+      anim: [...HAMMER, 'alardeshort-567', 'hookup-567', 'enchufla2h-123', 'settle-567', ...DQN],
       animExact: false,
       steps: [
         { c123: { cue: 'Hammerlock turn', leader: '1: Left forward (two hands) · 2: Right, raise left hand, right hand low · 3: Left, walk around her', follower: '1: Right forward · 2: Left, turn right under his left arm · 3: Right, left arm folds behind back' },
@@ -429,14 +469,14 @@ window.SalsaApp.HAND_HOLDS = {
       id: 'ochenta-y-cuatro', name: 'Ochenta y Cuatro', aliases: ['84', 'Ochenta y Quatro'], translation: 'Eighty-four',
       level: 3, category: 'arm-lock', handHold: 'crossed', buildsOn: ['setenta', 'enchufla'],
       summary: 'Mirror image of Setenta from a crossed hold (right-to-right on top): the follower’s right turn into a hammerlock with the leader’s right hand up and left hand low, then right-handed Enchufla, the leader’s turn, second Enchufla, Dile Que No.',
-      anim: ['hammerR-123', 'hammerwalk-567', 'enchuflaR-123', 'under-567', 'enchuflaR-123', 'settle-567', ...DQN],
+      anim: ['hammerR-123', 'hammerwalk-567', 'enchuflaR-123', 'alarde-567', 'enchuflaR-123', 'settle-567', ...DQN],
       animExact: false,
       tip: 'A "Vacílala version" with both arms over her head also exists.',
       sources: [RC('figure/casino/ochenta-y-cuatro/', 'rueda.casino — ochenta y cuatro'), SS('2021/05/04/cuban-salsa-ochenta-y-quatro-84/'), BAU]
     },
     {
       id: 'el-uno', name: 'El Uno', aliases: ['Cubanita', 'Uno'], translation: 'The one',
-      level: 3, category: 'enchufla', handHold: 'crossed', buildsOn: ['enchufla'],
+      level: 2, category: 'enchufla', handHold: 'crossed', buildsOn: ['enchufla'],
       summary: 'Shadow position with the follower in front: the leader takes right-to-right and left-to-left behind her, both face the centre and swap sides for several half-bars; exit with her turn out under the right hands, the leader’s turn, Dile Que No.',
       anim: ['shadowin-123', 'shadow-567', 'shadow-123', 'shadow-567', 'shadowout-123', 'under-567', ...DQN],
       tip: 'Start by offering your right hand on the 5 before. The swaps repeat until the caller ends it.',
@@ -444,7 +484,7 @@ window.SalsaApp.HAND_HOLDS = {
     },
     {
       id: 'el-dos', name: 'El Dos', aliases: ['Cubanito', 'Dos'], translation: 'The two',
-      level: 3, category: 'enchufla', handHold: 'open', buildsOn: ['enchufla', 'sombrero'],
+      level: 2, category: 'enchufla', handHold: 'open', buildsOn: ['enchufla', 'sombrero'],
       summary: 'Enchufla, then the leader steps in front of the follower facing the centre (right-to-right, then left-to-left over his shoulders); they rock side to side in shadow, and he brings her round in front with Sombrero turns to his right side; Dile Que No.',
       anim: ['enchufla-123', 'frontin-567', 'frontrock-123', 'frontrock-567', 'around-123', 'hat-567', ...DQN],
       tip: 'Like El Uno, but the leader is the one in front.',
@@ -454,7 +494,7 @@ window.SalsaApp.HAND_HOLDS = {
       id: 'nudo', name: 'Nudo', aliases: ['El Nudo', 'Knot'], translation: 'Knot',
       level: 3, category: 'arm-lock', handHold: 'two-hands', buildsOn: ['setenta', 'enchufla'],
       summary: 'From the Setenta hammerlock the leader turns right into the circle so his own arms cross with the follower behind him, blind-leads her clockwise into a second hammerlock, then unwinds with Enchuflas into Dile Que No. Sources disagree on this figure — check a video.',
-      anim: [...HAMMER, 'enchufla2h-123', 'under-567', ...HAMMER, 'enchufla2h-123', 'settle-567', ...DQN],
+      anim: [...HAMMER, 'enchufla2h-123', 'alarde-567', ...HAMMER, 'enchufla2h-123', 'settle-567', ...DQN],
       animExact: false,
       tip: 'If the knot gets tight, release one hand — safety first.',
       sources: [RW('El_Nudo'), SS('2019/05/28/cuban-salsa-el-nudo/'), DEWB(3)]
@@ -488,7 +528,7 @@ window.SalsaApp.HAND_HOLDS = {
       id: 'siete-loco', name: 'Siete Loco', aliases: ['Crazy Seven'], translation: 'Crazy seven',
       level: 3, category: 'turns', handHold: 'open', buildsOn: ['siete', 'coca-cola', 'sacala', 'dile-que-no'],
       summary: 'Siete roll-in, the leader catches her left hand at her right shoulder and turns her out to the left around him; Dile Que No; back-to-back turn with both hands overhead into a cuddle on his right; two Sácalas, his right hand combed over his own head; Dile Que No.',
-      anim: ['rollin-123', 'cocaout-567', ...DQN, 'sombrero-123', 'hatpose-567', 'sacala-123', 'sacala-567', 'sacala-123', 'alardeshort-567', ...DQN],
+      anim: ['rollin-123', 'cocaout-567', ...DQN, 'sombrero-123', 'hat-567', 'sacala-123', 'sacala-567', 'sacala-123', 'alardeshort-567', ...DQN],
       animExact: false,
       tip: 'Long figure — learn it in three parts.',
       sources: [RW('Siete_Loco'), SS('2018/08/18/cuban-salsa-siete-loco/'), DEWB(4)]
@@ -497,7 +537,7 @@ window.SalsaApp.HAND_HOLDS = {
       id: 'ponle-sabor', name: 'Ponle Sabor', aliases: ['El Sabor'], translation: 'Put flavor on it',
       level: 3, category: 'enchufla', handHold: 'crossed', buildsOn: ['enchufla'],
       summary: 'The call exists (listed as an advanced, right-to-right Enchufla-family figure) but no written description of its sequence was found. Only hint: the leader turns the follower right and then breaks her movement.',
-      anim: ['enchuflaR-123', 'check-567', ...DQN],
+      anim: ['enchuflaR-123', 'settle-567', ...DQN],
       animExact: false,
       steps: [
         { c123: { cue: 'Not documented — placeholder', leader: 'Right-to-right entry; sequence not published', follower: 'Follow the lead; sequence not published' },
@@ -646,7 +686,7 @@ window.SalsaApp.HAND_HOLDS = {
     {
       id: 'corona', name: 'Corona', aliases: ['La Corona', 'Crown'], translation: 'Crown',
       level: 4, category: 'group-call', handHold: 'any', buildsOn: ['al-medio'],
-      summary: 'Listed in one congress syllabus as a two-couple Rueda figure, but no description was found anywhere. The earlier text here ("everyone joins hands and weaves arms overhead") was unsupported.',
+      summary: 'In published material "corona" (crown) is the arm position that ends a Sombrero — both arms resting over the heads — as in "Corona con Coca-Cola", not a group call. No description of a Rueda call of this name was found.',
       anim: ['guapea-123', 'guapea-567'],
       animExact: false,
       steps: [{
@@ -654,7 +694,7 @@ window.SalsaApp.HAND_HOLDS = {
         c567: { cue: 'Not documented', leader: '—', follower: '—' }
       }],
       tip: 'Use "My Notes" to record what your school does.',
-      sources: [], verified: false
+      sources: [BAU, SS('2026/08/18/cuban-salsa-corona-con-coca-cola/')], verified: false
     },
     {
       id: 'la-cruz', name: 'La Cruz', aliases: ['The Cross'], translation: 'The cross',
@@ -704,7 +744,20 @@ window.SalsaApp.HAND_HOLDS = {
   };
   window.SalsaApp.stepsFromAnim = stepsFromAnim;
 
+  // Where the Tanzquotient (Zürich) Cuban salsa courses teach each figure, from their entry-requirement lists.
+  const TQ_COURSE = {
+    'paso-basico': 1, guapea: 1, 'dile-que-no': 1, 'dile-que-si': 1, enchufla: 1, vacilala: 1, 'vuelta-derecha': 1, 'enchufla-para-siempre': 1, dame: 1, fly: 1,
+    setenta: 2, sombrero: 2, 'enchufla-doble': 2, pelota: 2, 'el-uno': 2, 'el-dos': 2,
+    dedo: 3, 'coca-cola': 3, directo: 3, 'pelota-loca': 3, prima: 3, 'prima-con-la-hermana': 3, 'adios-con-la-hermana': 3,
+    sacala: 4, montana: 4, 'setenta-complicado': 4, candado: 4,
+    'sombrero-doble': 5, beso: 5
+  };
+
   window.SalsaApp.FIGURES.forEach((fig) => {
+    if (TQ_COURSE[fig.id]) {
+      fig.courseNo = TQ_COURSE[fig.id];
+      fig.course = 'Tanzquotient Salsa ' + fig.courseNo;
+    }
     if (!fig.steps) fig.steps = stepsFromAnim(fig.anim);
     fig.counts = fig.steps.length * 8;
     if (fig.verified === undefined) fig.verified = true;

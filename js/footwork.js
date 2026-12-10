@@ -134,6 +134,11 @@ window.SalsaApp = window.SalsaApp || {};
     K(180, 86, { arm: 'open' })] });
   def('guapea-567', { keys: () => [
     K(180, 64, { arm: 'palm' }), K(180, 74, { arm: 'open' }), K(180, 84, { arm: 'open' })] });
+  // Follower's right turn on the spot under the leader's left arm (Vuelta a la derecha).
+  def('vuelta-567', { keys: () => [
+    K(180, 70, { fa: 120, fs: 'cw', arm: 'raise-left' }),
+    K(180, 72, { fa: 250, fs: 'cw', arm: 'raise-left' }),
+    K(180, 84, { fa: 360, fs: 'cw', arm: 'open' })] });
   def('settle-567', { in: 0, out: 0, keys: () => [
     K(0, 70, { arm: 'open' }), K(0, 80, { arm: 'open' }), K(0, 84, { arm: 'open' })] });
   def('basic-123', { in: 0, out: 0, keys: () => [
@@ -197,6 +202,9 @@ window.SalsaApp = window.SalsaApp || {};
     [[-8 + dx, 14, 0], [8 + dx, -14, 0]]]);
   def('mambo-567', { in: 0, out: 0, keys: mambo(5) });
   def('mambo-123', { in: 0, out: 0, keys: mambo(-5) });
+  // Pelota Loca: stomp, clap, stomp, clap | stomp, clap, clap, clap - side by side like the mambo taps.
+  def('loca-123', { in: 0, out: 0, keys: () => mambo(-5)().map((k, i) => ({ ...k, arm: i === 1 ? 'clap-mid' : 'free' })) });
+  def('loca-567', { in: 0, out: 0, keys: () => mambo(5)().map((k, i) => ({ ...k, arm: i === 0 ? 'free' : 'clap-mid' })) });
 
   // ---- Follower's travelling right turns across the leader's front, to his right side ----
   const vacila123 = (a, lead) => () => [
@@ -223,7 +231,7 @@ window.SalsaApp = window.SalsaApp || {};
     K(0, 40, { la: -70, fa: -110, arm: 'two-up' }),
     K(0, 36, { la: -80, fa: -100, arm: 'sombrero' })] });
   def('crossleft-567', { in: 0, out: 180, keys: () => [
-    K(-60, 44, { la: -90, fa: 150, fs: 'ccw', arm: 'two-up' }),
+    K(-60, 44, { la: -90, fa: 150, arm: 'two-up' }),
     K(-130, 40, { la: -90, fa: -30, fs: 'ccw', arm: 'two-up' }),
     K(-180, 34, { la: -95, fa: -85, fs: 'ccw', arm: 'front' })] });
   def('kiss-123', { keys: () => [
@@ -369,6 +377,11 @@ window.SalsaApp = window.SalsaApp || {};
        { l: P(-70, -8, 0), f: P(33, 3, 200), arm: 'free' },
        K(-8, 46, { cx: 8, arm: armEnd })]);
   def('dame-123', { abs: true, out: 0, travel: { t0: -0.4, t1: 2, shift: 1 }, keys: (c) => arrive(c.west, 'closed') });
+  // Directo: on to the next follower and straight into Guapea with her, no Dile Que No.
+  def('directo-123', { abs: true, out: 180, travel: { t0: -0.4, t1: 2, shift: 1 }, keys: () => [
+    { l: P(-120, -30, 0), f: P(-47, 0, -18), arm: 'free' },
+    { l: P(-10, -40, 60), f: P(-45, 0, -8), arm: 'free' },
+    K(180, 86, { arm: 'open' })] });
   def('dame2-123', { abs: true, out: 0, travel: { t0: -0.4, t1: 2, shift: 2 }, keys: (c) => arrive(c.west, 'closed') });
   def('cruz-123', { abs: true, out: 0, travel: { t0: -0.4, t1: 2, shift: 2, cross: true }, keys: (c) => arrive(c.west, 'closed') });
   def('scatter-123', { abs: true, out: 0, travel: { t0: -0.4, t1: 2, shift: 1, random: true, cross: true }, keys: (c) => arrive(c.west, 'closed') });
@@ -481,18 +494,73 @@ window.SalsaApp = window.SalsaApp || {};
       windows: def.windows || [],
       drift: (def.drift || 0) * POS_SCALE,
       // A pattern that does not end where it starts fades back to its start pose instead of sliding.
-      resetF: jump('f') > 34,
+      // (A follower who merely walks back to her place, as in Flor, is not a reset: she just walks.)
+      resetF: jump('f') > 34 && (jump('l') > 34 || jump('f') > 60),
       resetL: jump('l') > 34,
       loopDelta: { l: 0, f: 0 },
-      plants: { l: [], f: [] }
+      plants: { l: [], f: [] },
+      mk: { l: [], f: [] },
+      orbit: []
     };
     ['l', 'f'].forEach((w) => {
       for (let i = 1; i < n; i++) keys[i][w].a = unwrapAngle(keys[i][w].a, keys[i - 1][w].a, keys[i][w].turn);
       pat.loopDelta[w] = unwrapAngle(first[w].a, last[w].a, first[w].turn) - first[w].a;
     });
     pat.reset = pat.resetF;
+    // Motion keys = the step keys plus a "hold" one beat after every 3 and 7: salsa pauses on 4 and 8,
+    // so the body only eases a little toward the next step there instead of gliding straight through.
+    ['l', 'f'].forEach((w) => {
+      const cyc = !(w === 'l' ? pat.resetL : pat.resetF);
+      const mk = [];
+      for (let i = 0; i < n; i++) {
+        const k = keyVal(pat, w, i, false);
+        mk.push(k);
+        const nx = i < n - 1 ? keyVal(pat, w, i + 1, false) : cyc ? keyVal(pat, w, n, true) : null;
+        if (nx && nx.t - k.t > 1.5) {
+          mk.push({ t: k.t + 1, x: lerp(k.x, nx.x, HOLD_FRAC), y: lerp(k.y, nx.y, HOLD_FRAC), a: lerp(k.a, nx.a, HOLD_FRAC), c: lerp(k.c, nx.c, HOLD_FRAC) });
+        }
+      }
+      pat.mk[w] = mk;
+    });
+    // Segments where the straight line between two keys would take the partners through each other
+    // (a badly matched chain, or a big change of side in one step): there they circle round each other.
+    const bothCyc = !pat.resetF && !pat.resetL;
+    for (let i = 0; i < n; i++) {
+      pat.orbit.push(null);
+      if (i === n - 1 && !bothCyc) continue;
+      const a = keys[i];
+      const b = keys[(i + 1) % n];
+      const ax = a.f.x - a.l.x;
+      const ay = a.f.y - a.l.y;
+      const bx = b.f.x - b.l.x;
+      const by = b.f.y - b.l.y;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len2 = dx * dx + dy * dy;
+      if (len2 < 1) continue;
+      const sMin = clamp01(-(ax * dx + ay * dy) / len2);
+      const dMin = Math.hypot(ax + dx * sMin, ay + dy * sMin);
+      const d0 = Math.hypot(ax, ay);
+      const d1 = Math.hypot(bx, by);
+      if (dMin < ORBIT_MIN && Math.min(d0, d1) > dMin + 4) {
+        const phi0 = Math.atan2(ay, ax) / DEG;
+        pat.orbit[i] = { ax, ay, dx, dy, len2, phi0, dphi: wrap180(Math.atan2(by, bx) / DEG - phi0), d0: Math.max(d0, ORBIT_MIN), d1: Math.max(d1, ORBIT_MIN) };
+      }
+    }
     ['l', 'f'].forEach((w) => { pat.plants[w] = buildPlants(pat, w); });
     return pat;
+  }
+
+  const HOLD_FRAC = 0.18; // how far the body has eased toward the next step by the end of count 4 / 8
+  const ORBIT_MIN = 15;   // partners' centres never come closer than this while changing sides
+
+  function mkVal(pat, w, idx, cyclic) {
+    const mk = pat.mk[w];
+    const m = mk.length;
+    if (!cyclic) return mk[Math.max(0, Math.min(m - 1, idx))];
+    const loops = Math.floor(idx / m);
+    const k = mk[mod(idx, m)];
+    return loops ? { t: k.t + loops * pat.T, x: k.x, y: k.y, a: k.a + loops * pat.loopDelta[w], c: k.c } : k;
   }
 
   // Key value with loop wrap-around (idx may be < 0 or >= n).
@@ -548,10 +616,16 @@ window.SalsaApp = window.SalsaApp || {};
       return { x: k.x, y: k.y, a: k.a, c: k.c, spin: '' };
     }
     const cyc = !reset;
-    const p0 = keyVal(pat, w, i - 1, cyc);
-    const p1 = keyVal(pat, w, i, cyc);
-    const p2 = keyVal(pat, w, i + 1, cyc);
-    const p3 = keyVal(pat, w, i + 2, cyc);
+    const mk = pat.mk[w];
+    let j = mk.length - 1;
+    for (let k = 0; k < mk.length; k++) {
+      if (mk[k].t <= t) j = k;
+      else break;
+    }
+    const p0 = mkVal(pat, w, j - 1, cyc);
+    const p1 = mkVal(pat, w, j, cyc);
+    const p2 = mkVal(pat, w, j + 1, cyc);
+    const p3 = mkVal(pat, w, j + 2, cyc);
     if (p2.t <= p1.t) return { x: p1.x, y: p1.y, a: p1.a, c: p1.c, spin: '' };
     const s = (t - p1.t) / (p2.t - p1.t);
     const nextKey = pat.keys[mod(i + 1, pat.n)][w];
@@ -561,6 +635,25 @@ window.SalsaApp = window.SalsaApp || {};
       a: hermite(p0, p1, p2, p3, s, (p) => p.a),
       c: Math.max(0, lerp(p1.c, p2.c, smooth(s))),
       spin: s > 0.03 && s < 0.97 ? nextKey.turn : ''
+    };
+  }
+
+  // Both dancers at pattern time t, kept from passing through each other on "orbit" segments.
+  function samplePair(pat, t, hold) {
+    const f = sampleWho(pat, 'f', t, null);
+    const l = sampleWho(pat, 'l', t, hold);
+    const ob = pat.orbit[segIndex(pat, t)];
+    if (!ob || (hold && hold.busy(t))) return { l, f };
+    const rx = f.x - l.x;
+    const ry = f.y - l.y;
+    const e = clamp01(((rx - ob.ax) * ob.dx + (ry - ob.ay) * ob.dy) / ob.len2);
+    const ang = (ob.phi0 + ob.dphi * e) * DEG;
+    const half = lerp(ob.d0, ob.d1, e) / 2;
+    const cx = (l.x + f.x) / 2;
+    const cy = (l.y + f.y) / 2;
+    return {
+      l: { ...l, x: cx - Math.cos(ang) * half, y: cy - Math.sin(ang) * half },
+      f: { ...f, x: cx + Math.cos(ang) * half, y: cy + Math.sin(ang) * half }
     };
   }
 
@@ -599,11 +692,60 @@ window.SalsaApp = window.SalsaApp || {};
         const foot = pat.keys[i][w].foot;
         const side = foot === 'L' ? -7 : 7;
         const r = k.a * DEG;
-        out.push({ t: k.t, foot, x: kx + mx - Math.sin(r) * side, y: ky + my + Math.cos(r) * side });
+        out.push({ t: k.t, foot, a: k.a, x: kx + mx - Math.sin(r) * side, y: ky + my + Math.cos(r) * side });
       }
     });
-    return out;
+
+    // The foot that takes the step after the pause (5 or 1) was last used two steps ago. If the body has
+    // travelled on since, it is collected under the body on the pause (the tap on 4 / 8) instead of being dragged.
+    const extra = [];
+    for (let p = 1; p < out.length; p++) {
+      const cur = out[p];
+      if (cur.t - out[p - 1].t < 1.5) continue;
+      let same = null;
+      for (let q = p - 1; q >= 0 && !same; q--) if (out[q].foot === cur.foot) same = out[q];
+      if (!same || cur.t - same.t < 2.5) continue;
+      const tc = cur.t - 1;
+      const lp = Math.floor(tc / pat.T);
+      if (!cyc && lp !== 0) continue;
+      const b = sampleWho(pat, w, tc - lp * pat.T, null);
+      const ba = (b.a + lp * pat.loopDelta[w]) * DEG;
+      const side = cur.foot === 'L' ? -7 : 7;
+      const x = b.x + pat.drift * tc - Math.sin(ba) * side;
+      const y = b.y + Math.cos(ba) * side;
+      if (Math.hypot(x - same.x, y - same.y) > 6) extra.push({ t: tc, foot: cur.foot, a: b.a + lp * pat.loopDelta[w], x, y, soft: true });
+    }
+    const all = out.concat(extra).sort((p, q) => p.t - q.t);
+
+    // Two shoes never land on the same spot (after a pivot the plain side offset can put them there).
+    const lastOf = { L: null, R: null };
+    all.forEach((pl) => {
+      const other = lastOf[pl.foot === 'L' ? 'R' : 'L'];
+      if (other) {
+        let ux = pl.x - other.x;
+        let uy = pl.y - other.y;
+        const d = Math.hypot(ux, uy);
+        if (d < FOOT_GAP) {
+          if (d < 0.5) {
+            const sgn = pl.foot === 'L' ? -1 : 1;
+            ux = -Math.sin(pl.a * DEG) * sgn;
+            uy = Math.cos(pl.a * DEG) * sgn;
+          } else {
+            ux /= d;
+            uy /= d;
+          }
+          pl.x = other.x + ux * FOOT_GAP;
+          pl.y = other.y + uy * FOOT_GAP;
+        }
+      }
+      lastOf[pl.foot] = pl;
+    });
+    return all;
   }
+
+  const MAX_REACH = 24;    // how far from the hip a planted foot may trail
+  const FOOT_GAP = 9;      // minimum distance between the two planted feet
+  const SWING_LEAD = 0.5;  // beats before a step at which the foot leaves the floor
 
   // Feet (relative to the body frame), weight transfer and step glow at time t.
   function gait(pat, w, t, body) {
@@ -614,8 +756,14 @@ window.SalsaApp = window.SalsaApp || {};
     const c = Math.cos(r);
     const s = Math.sin(r);
     const res = { hipShift: 0, bob: 0 };
+    // Weight changes only on real steps, not on the collect / tap.
     let lastEv = null;
-    for (let i = 0; i < ev.length; i++) if (ev[i].t <= t) lastEv = ev[i];
+    let nextEv = null;
+    for (let i = 0; i < ev.length; i++) {
+      if (ev[i].soft) continue;
+      if (ev[i].t <= t) lastEv = ev[i];
+      else { nextEv = ev[i]; break; }
+    }
 
     ['L', 'R'].forEach((foot) => {
       let p0 = null;
@@ -630,12 +778,12 @@ window.SalsaApp = window.SalsaApp || {};
       let wy;
       let lift = 0;
       if (p0 && p1) {
-        const ts = Math.max(p0.t + 0.12, p1.t - 0.85);
+        const ts = Math.max(p0.t + 0.12, p1.t - SWING_LEAD);
         const u = clamp01((t - ts) / (p1.t - ts));
         const e = smooth(u);
         wx = lerp(p0.x, p1.x, e);
         wy = lerp(p0.y, p1.y, e);
-        lift = Math.sin(Math.PI * u) * 5.5;
+        lift = Math.sin(Math.PI * u) * (p1.soft ? 3 : 5.5);
       } else if (p0 || p1) {
         wx = (p0 || p1).x;
         wy = (p0 || p1).y;
@@ -649,16 +797,22 @@ window.SalsaApp = window.SalsaApp || {};
       let rx = ox * c + oy * s;
       let ry = -ox * s + oy * c;
       const hy = side * 0.85;
+      // A long stride is taken with the trailing heel lifted and the hips a little lower, as people do;
+      // only beyond that is the foot pulled along.
       const reach = Math.hypot(rx, ry - hy);
-      if (reach > 14) { rx *= 14 / reach; ry = hy + (ry - hy) * (14 / reach); }
-      const glow = p0 ? clamp01(1 - (t - p0.t) / 0.7) : 0;
-      res[foot] = { x: rx, y: ry, z: lift, glow };
-      res.bob += lift * 0.12;
+      if (reach > MAX_REACH) { rx *= MAX_REACH / reach; ry = hy + (ry - hy) * (MAX_REACH / reach); }
+      const stretch = clamp01((Math.min(reach, MAX_REACH) - 14) / (MAX_REACH - 14));
+      const glow = p0 && !p0.soft ? clamp01(1 - (t - p0.t) / 0.7) : 0;
+      res[foot] = { x: rx, y: ry, z: lift + stretch * 2.5, glow };
+      res.bob += lift * 0.12 + stretch * 3;
     });
 
-    if (lastEv) {
-      const sw = smooth((t - lastEv.t) / 0.4);
-      const wL = lastEv.foot === 'L' ? sw : 1 - sw;
+    // The weight starts moving just before the step lands and has settled shortly after it,
+    // well before the other foot lifts.
+    const ref = nextEv && t > nextEv.t - 0.25 ? nextEv : lastEv;
+    if (ref) {
+      const sw = smooth((t - ref.t + 0.25) / 0.4);
+      const wL = ref.foot === 'L' ? sw : 1 - sw;
       res.hipShift = (1 - 2 * wL) * 3;
     }
     return res;
@@ -709,12 +863,16 @@ window.SalsaApp = window.SalsaApp || {};
     const spans = cfg.windows.map((wn) => {
       let keyIdx = 0;
       pat.keys.forEach((k, i) => { if (Math.abs(k.t - wn.from) < 0.01) keyIdx = i; });
-      return { from: wn.from, t0: wn.t0, keyIdx, wraps: wn.from > wn.t0 };
+      return { from: wn.from, t0: wn.t0, t1: wn.t1, keyIdx, wraps: wn.from > wn.t0 };
     });
     if (!spans.length) return null;
     const hold = {
       keyIdx: 0,
       wraps: spans.some((sp) => sp.wraps),
+      // Leader is waiting to leave or on his way: his place in the couple frame means nothing then.
+      busy(t) {
+        return spans.some((sp) => (sp.wraps ? t >= sp.from || t < sp.t1 : t >= sp.from && t < sp.t1));
+      },
       active(t) {
         for (const sp of spans) {
           const inside = sp.wraps ? t >= sp.from : t >= sp.from && t < sp.t0;
@@ -748,7 +906,16 @@ window.SalsaApp = window.SalsaApp || {};
   // ---- Who ends up with whom. Normal partner changes advance every leader by `shift` slots;
   // a "random" window (scatter calls) re-pairs everyone with a seeded shuffle where nobody keeps
   // their partner, different on every loop.
+  const derangeCache = new Map();
   function derangement(seed) {
+    if (!derangeCache.has(seed)) {
+      if (derangeCache.size > 500) derangeCache.clear();
+      derangeCache.set(seed, makeDerangement(seed));
+    }
+    return derangeCache.get(seed);
+  }
+
+  function makeDerangement(seed) {
     let x = (seed * 2654435761 + 12345) >>> 0;
     const rnd = () => { x = (x * 1664525 + 1013904223) >>> 0; return x / 4294967296; };
     for (let attempt = 0; attempt < 50; attempt++) {
@@ -809,10 +976,13 @@ window.SalsaApp = window.SalsaApp || {};
     const t = tau - loop * T;
     const arm = sampleArm(pat, t);
 
-    const fLocal = sampleWho(pat, 'f', t, null);
-    const fGait = gait(pat, 'f', t, fLocal);
-    let lLocal = sampleWho(pat, 'l', t, hold);
-    const lGait = gait(pat, 'l', t, lLocal);
+    const pair = samplePair(pat, t, hold);
+    const fLocal = pair.f;
+    let lLocal = pair.l;
+    // A pattern that snaps back to its start also takes its opening stance from that moment on.
+    const swapped = t > T - RESET_SWAP;
+    const fGait = gait(pat, 'f', swapped && pat.resetF ? 0 : t, fLocal);
+    const lGait = gait(pat, 'l', swapped && pat.resetL && !(hold && hold.wraps) ? 0 : t, lLocal);
     if (cfg.fake) lLocal = fakeOffset(lLocal, t);
 
     // Loop-point fade for patterns that do not end where they start.
@@ -915,11 +1085,11 @@ window.SalsaApp = window.SalsaApp || {};
       let x;
       let y;
       if (wn.cross) {
-        // Straight through the middle, keeping right so the leaders do not collide.
         const dx = B.x - A.x;
         const dy = B.y - A.y;
         const len = Math.max(1, Math.hypot(dx, dy));
-        const side = 20 * Math.sin(Math.PI * w);
+        // Everyone bears the same way, so paths that cross in the middle turn into a small roundabout.
+        const side = 34 * Math.sin(Math.PI * w);
         x = lerp(A.x, B.x, w) - (dy / len) * side;
         y = lerp(A.y, B.y, w) + (dx / len) * side;
       } else {
@@ -1213,14 +1383,31 @@ window.SalsaApp = window.SalsaApp || {};
     return lower.slice(0, -1).concat(upper.slice(0, -1));
   }
 
+  // Arm IK for one side: where the elbow goes for a given hand target (clamped to arm's length).
+  function solveArm(sk, isF, sh, sgn, want) {
+    const armLen = isF ? 14.5 : 16;
+    let hand = want;
+    const full = vLen(vSub(hand, sh));
+    if (full > armLen * 2) hand = vAdd(sh, vMul(vSub(hand, sh), (armLen * 2) / full));
+    const out = pt({ x: 0, y: 0, a: sk.pose.a }, -0.25, sgn, 0);
+    const back = pt({ x: 0, y: 0, a: sk.pose.a }, -1, 0, 0);
+    // The elbow always leans out, a little back and down. One fixed direction: switching it by hand height
+    // (as before) made the elbow jump every time a hand crossed shoulder level.
+    const pole = v3(out.x * 0.9 + back.x * 0.25, out.y * 0.9 + back.y * 0.25, -0.45);
+    return { hand, elbow: solveJoint(sh, hand, armLen, armLen, pole), armLen };
+  }
+
   function drawScene(canvas, scene) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rect = canvas.getBoundingClientRect();
     const w = Math.max(260, Math.round(rect.width || 320));
     const h = Math.max(210, Math.round(rect.height || 255));
-    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-      canvas.width = w * dpr;
-      canvas.height = h * dpr;
+    // Rounded: at fractional pixel ratios the comparison never matched and the canvas was re-created every frame.
+    const pw = Math.round(w * dpr);
+    const ph = Math.round(h * dpr);
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
     }
     const ctx = canvas.getContext('2d');
     ctx.save();
@@ -1487,13 +1674,9 @@ window.SalsaApp = window.SalsaApp || {};
       // Arms
       const hands = handOf[idx] || relaxedHands(sk);
       [['L', sk.shL, -1], ['R', sk.shR, 1]].forEach(([side, sh, sgn]) => {
-        let target = hands[side] || relaxedHands(sk)[side];
-        const out = pt({ x: 0, y: 0, a: sk.pose.a }, -0.25, sgn, 0);
-        const raised = target.z > sh.z + 6;
-        const pole = raised ? v3(out.x, out.y, 0.1) : v3(out.x * 0.55, out.y * 0.55, -1);
-        const armLen = isF ? 14.5 : 16;
-        if (vLen(vSub(target, sh)) > armLen * 2) target = vAdd(sh, vMul(vSub(target, sh), (armLen * 2) / vLen(vSub(target, sh))));
-        const elbow = solveJoint(sh, target, armLen, armLen, pole);
+        const arm = solveArm(sk, isF, sh, sgn, hands[side] || relaxedHands(sk)[side]);
+        const target = arm.hand;
+        const elbow = arm.elbow;
         const col = target.z > sk.headZ + 4 ? GOLD : c.light;
         seg(sh, elbow, col, 4.2, al, 1.2);
         seg(elbow, target, col, 3.6, al, 1.2);
@@ -1659,6 +1842,14 @@ window.SalsaApp = window.SalsaApp || {};
       anim.tau = Math.abs(diff) < 0.002 ? anim.target : anim.tau + diff * Math.min(1, dt * 0.009);
     }
 
+    // Nothing moved since the last frame (paused, camera untouched): keep the picture, skip the work.
+    const cv = anim.canvas;
+    const sig = [anim.tau, cam.viewMode, cam.ruedaMode, cam.yaw, cam.pitch, anim.rolePref, cv.clientWidth, cv.clientHeight, window.devicePixelRatio].join('|');
+    if (sig === anim.drawnSig && anim.drawnFig === anim.fig && anim.drawnCanvas === cv) return;
+    anim.drawnSig = sig;
+    anim.drawnFig = anim.fig;
+    anim.drawnCanvas = cv;
+
     const scene = buildScene(anim.pattern, anim.fig, anim.tau, cam.ruedaMode, anim.rolePref);
     drawScene(anim.canvas, scene);
 
@@ -1808,6 +1999,6 @@ window.SalsaApp = window.SalsaApp || {};
     resolvePattern,
     // Exposed for tests / tooling
     blocks: BLOCKS,
-    _internals: { buildScene, drawScene, patternFromAnim, cam, buildSkeleton, handsFor }
+    _internals: { buildScene, drawScene, patternFromAnim, cam, buildSkeleton, handsFor, solveArm }
   };
 })();
