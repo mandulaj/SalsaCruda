@@ -149,6 +149,20 @@
     return storage.getAllFigures().find((f) => f.id === id) || null;
   }
 
+  // A figure card can hold sub-variants (Fly / Línea / Rolín, Setenta classic / short...).
+  // The chosen variant overrides summary, steps and animation; id and name stay those of the card.
+  function applyVariant(fig, key) {
+    const list = fig.variants || [];
+    const v = list.find((x) => x.key === key);
+    if (!v || v === list[0]) return fig;
+    return { ...fig, ...v, id: fig.id, name: fig.name, variantName: v.name };
+  }
+
+  function getActiveFigure() {
+    const fig = getFigureById(ui.activeFigureId);
+    return fig ? applyVariant(fig, ui.variantKey) : null;
+  }
+
   function getDisplayName(fig) {
     const meta = storage.getUserMeta(fig.id);
     return meta.customName ? meta.customName : fig.name;
@@ -257,9 +271,18 @@
 
   // ==================== DETAIL SHEET & BEAT TRAINER ====================
   function openFigureDetail(id) {
-    const fig = getFigureById(id);
-    if (!fig) return;
+    const baseFig = getFigureById(id);
+    if (!baseFig) return;
+    if (ui.activeFigureId !== id) ui.variantKey = '';
     ui.activeFigureId = id;
+    const fig = applyVariant(baseFig, ui.variantKey);
+    const variantList = baseFig.variants || [];
+    const activeVariantKey = ui.variantKey || (variantList[0] && variantList[0].key);
+    const variantsHtml = variantList.length > 1
+      ? `<div class="variant-row" role="group" aria-label="Variants">${variantList
+          .map((v) => `<button type="button" class="variant-chip ${v.key === activeVariantKey ? 'active' : ''}" data-variant="${esc(v.key)}">${esc(v.name)}</button>`)
+          .join('')}</div>`
+      : '';
 
     const meta = storage.getUserMeta(id);
     const prefs = storage.getPrefs();
@@ -348,6 +371,7 @@
         <button type="button" class="status-choice ${meta.status === 'solid' ? 'active-solid' : ''}" data-set-status="solid">✓ Solid</button>
       </div>
 
+      ${variantsHtml}
       <p id="detailSummaryText" style="margin:0; font-size:0.9rem;">${esc(meta.customSummary || fig.summary)}</p>
       ${sourcesHtml}
 
@@ -427,6 +451,13 @@
     });
 
     // Prerequisite links
+    el.detailBody.querySelectorAll('[data-variant]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.variantKey = btn.getAttribute('data-variant');
+        openFigureDetail(fig.id);
+      });
+    });
+
     el.detailBody.querySelectorAll('[data-open-figure]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const targetId = btn.getAttribute('data-open-figure');
@@ -528,7 +559,7 @@
 
     // Highlight active half-bar & update SVG footwork in open detail modal
     if (ui.activeFigureId && !el.detailModal.classList.contains('hidden')) {
-      const fig = getFigureById(ui.activeFigureId);
+      const fig = getActiveFigure();
       const effectiveBeat = beat > 0 ? beat : ui.manualBeat;
       const numBars = fig && fig.steps ? fig.steps.length : 1;
       const activeBar = effectiveBeat > 0 ? phraseIndex % numBars : -1;
@@ -875,6 +906,46 @@
 
     // Add Custom Figure
     el.btnAddFigure.addEventListener('click', () => openModal('addFigureModal'));
+    // ---- Custom figure: build the animation from half-bar blocks ----
+    const BLOCK_INFO = window.SalsaApp.BLOCK_INFO || {};
+    const BLOCK_GROUPS = window.SalsaApp.BLOCK_GROUPS || {};
+    const barsBox = document.getElementById('newFigBars');
+    let newFigAnim = ['guapea-123', 'guapea-567'];
+    const blockOptions = (half, selected) =>
+      Object.keys(BLOCK_GROUPS)
+        .map((g) => {
+          const opts = Object.keys(BLOCK_INFO)
+            .filter((id) => BLOCK_INFO[id].g === g && (BLOCK_INFO[id].h === half || BLOCK_INFO[id].h === 'any'))
+            .map((id) => `<option value="${esc(id)}" ${id === selected ? 'selected' : ''}>${esc(BLOCK_INFO[id].label)}</option>`)
+            .join('');
+          return opts ? `<optgroup label="${esc(BLOCK_GROUPS[g])}">${opts}</optgroup>` : '';
+        })
+        .join('');
+    function renderBarBuilder() {
+      let html = '';
+      for (let i = 0; i < newFigAnim.length; i += 2) {
+        html += `<div class="bar-builder-row">
+          <span class="bar-builder-label">Bar ${i / 2 + 1}</span>
+          <label><span class="count-badge">1 · 2 · 3</span><select data-anim-idx="${i}">${blockOptions('123', newFigAnim[i])}</select></label>
+          <label><span class="count-badge">5 · 6 · 7</span><select data-anim-idx="${i + 1}">${blockOptions('567', newFigAnim[i + 1])}</select></label>
+        </div>`;
+      }
+      barsBox.innerHTML = html;
+    }
+    barsBox.addEventListener('change', (e) => {
+      const idx = Number(e.target.getAttribute('data-anim-idx'));
+      if (!Number.isNaN(idx)) newFigAnim[idx] = e.target.value;
+    });
+    document.getElementById('btnAddBar').addEventListener('click', () => {
+      if (newFigAnim.length < 16) newFigAnim.push('dqn-123', 'dqn-567');
+      renderBarBuilder();
+    });
+    document.getElementById('btnRemoveBar').addEventListener('click', () => {
+      if (newFigAnim.length > 2) newFigAnim.splice(-2, 2);
+      renderBarBuilder();
+    });
+    renderBarBuilder();
+
     el.addFigureForm.addEventListener('submit', (e) => {
       e.preventDefault();
       const name = document.getElementById('newFigName').value.trim();
@@ -887,14 +958,13 @@
         category: document.getElementById('newFigCategory').value,
         handHold: document.getElementById('newFigHandHold').value,
         summary: document.getElementById('newFigSummary').value,
-        c123Leader: document.getElementById('newFig123L').value,
-        c123Follower: document.getElementById('newFig123F').value,
-        c567Leader: document.getElementById('newFig567L').value,
-        c567Follower: document.getElementById('newFig567F').value,
+        anim: newFigAnim.slice(),
         videoUrl: document.getElementById('newFigVideo').value
       });
 
       el.addFigureForm.reset();
+      newFigAnim = ['guapea-123', 'guapea-567'];
+      renderBarBuilder();
       closeModal('addFigureModal');
       renderCatalog();
       openFigureDetail(created.id);

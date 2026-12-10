@@ -20,16 +20,32 @@ window.SalsaApp = window.SalsaApp || {};
 (function () {
   const ARM_LABELS = {
     'closed': 'Closed embrace — L right hand on F back, L-left ↔ F-right',
+    'closed-up': 'Closed embrace with the joined hands lifted',
     'open': 'Open Guapea — L-left ↔ F-right at waist height',
+    'palm': 'Guapea — free palms tap on 5',
     'two-hands': 'Two-hand hold — both hands connected',
     'crossed': 'Crossed hold — right-to-right on top, left-to-left below',
+    'right-right': 'Right-to-right hand hold',
     'raise-left': '↑ Overhead turn — L-left & F-right arch above her head',
+    'raise-right': '↑ Overhead turn — right-to-right hands above her head',
     'two-up': '↑ Both joined hands lift over the follower’s head',
-    'sombrero': 'Sombrero — arms drape behind her neck and his neck',
-    'hammer-up': '↑ Hammerlock entry — L-left lifts, L-right stays low',
+    'two-up-own': '↑ Both joined hands lift over the leader’s head',
+    'raise-own': '↑ Leader turns under the joined hand',
+    'alarde': '↑ Alarde — leader’s right hand passes over his own head',
+    'sombrero': 'Sombrero — his right arm behind her neck, his left behind his own',
+    'hat-r': 'Half hat — right hands rest behind her neck',
+    'hammer-up': '↑ Hammerlock entry — one hand lifts, the other stays low',
     'hammerlock': 'Hammerlock — F left arm folded behind her back',
+    'behind': 'Hand passed low behind the leader’s back',
+    'wrap': 'Roll-in — she is wrapped with her back to his chest',
+    'shadow': 'Shadow — follower in front, hands at her shoulders',
+    'front': 'Leader in front — her hands over his shoulders',
+    'arms-out': 'Arms out to the neighbours',
+    'clap-high': '👏 Clap HIGH (Fly)',
+    'clap-mid': '👏 Clap at hip height',
+    'clap-low': '👏 Clap LOW near the floor',
     'free': 'Hands released',
-    'center-up': '↑ Al Medio — everyone reaches up toward the centre'
+    'center-up': '↑ Arms sweep up toward the centre'
   };
 
   const GOLD = '#f4b942';
@@ -80,10 +96,11 @@ window.SalsaApp = window.SalsaApp || {};
     return v3(pose.x + dx * c - dy * s, pose.y + dx * s + dy * c, dz);
   }
 
-  // ==================== PATTERN AUTHORING ====================
+  // ==================== BLOCK AUTHORING ====================
+  // Every animation is a chain of half-bar BLOCKS (three keyframes each: beats 1-2-3 or 5-6-7).
   // Couple keyframe: `phi` = direction from leader to follower, `d` = distance between them.
   // la / fa = facing of leader / follower (default: facing each other).
-  // ls / fs = forced turn direction ('cw' | 'ccw') while arriving at this key.
+  // ls / fs = forced turn direction ('cw' | 'ccw') while arriving at this key. lc / fc = crouch 0..1.
   function K(phi, d, o = {}) {
     const r = phi * DEG;
     const ux = Math.cos(r);
@@ -92,203 +109,376 @@ window.SalsaApp = window.SalsaApp || {};
     const cx = o.cx || 0;
     const cy = o.cy || 0;
     return {
-      l: { x: cx - ux * d * b, y: cy - uy * d * b, a: o.la === undefined ? phi : o.la, turn: o.ls },
-      f: { x: cx + ux * d * (1 - b), y: cy + uy * d * (1 - b), a: o.fa === undefined ? phi + 180 : o.fa, turn: o.fs },
+      l: { x: cx - ux * d * b, y: cy - uy * d * b, a: o.la === undefined ? phi : o.la, turn: o.ls, c: o.lc || 0 },
+      f: { x: cx + ux * d * (1 - b), y: cy + uy * d * (1 - b), a: o.fa === undefined ? phi + 180 : o.fa, turn: o.fs, c: o.fc || 0 },
       arm: o.arm
     };
   }
-  const P = (x, y, a, turn) => ({ x, y, a, turn });
+  const P = (x, y, a, turn, c) => ({ x, y, a, turn, c: c || 0 });
+  const R3 = (arm, rows) => rows.map((r) => ({ l: P(...r[0]), f: P(...r[1]), arm: r[2] || arm }));
   // Keyframe distances are authored on a roomy grid; this brings partners within real arm's reach.
   const POS_SCALE = 0.7;
-  const withArm = (keys, arms) => keys.map((k, i) => ({ ...k, arm: arms[i] }));
 
-  // Follower crosses in front of the leader (on the centre side) and turns left to face him.
-  const DQN_123 = () => [
-    K(-8, 48, { bias: 0.42, arm: 'closed' }),
-    K(-32, 48, { bias: 0.42, arm: 'closed' }),
-    K(-75, 50, { bias: 0.42, la: -95, arm: 'closed' })
-  ];
-  const DQN_567 = () => [
-    K(-102, 56, { bias: 0.42, fa: 143, arm: 'closed' }),
-    K(-150, 66, { fa: 65, arm: 'open' }),
-    K(-180, 84, { arm: 'open' })
-  ];
-  // Follower turns left under the raised arm while the leader passes on the centre side turning right.
-  const ENCHUFLA_123 = () => [
-    K(172, 64, { la: 200, fa: -25, arm: 'raise-left' }),
-    K(115, 40, { la: 262, fa: -95, ls: 'cw', fs: 'ccw', arm: 'raise-left' }),
-    K(20, 72, { ls: 'cw', fs: 'ccw', arm: 'open' })
-  ];
-  const GUAPEA_BAR = () => [
+  // Block: { in, out } = couple orientation (phi) the block expects / leaves, in its own frame.
+  // 180 = open / Guapea side (leader on +x), 0 = closed side (leader on -x). When chained, a block is
+  // rotated by a half turn if the couple currently stands the other way round, so e.g. a second
+  // Enchufla from the swapped position runs mirrored through the circle exactly as it is danced.
+  // abs: never rotated (figures tied to the circle: Dile Que No, partner changes, centre moves).
+  const BLOCKS = {};
+  const def = (id, o) => { BLOCKS[id] = { in: 180, out: 180, ...o }; };
+
+  // ---- Basics ----
+  def('guapea-123', { keys: () => [
     K(180, 94, { la: 198, fa: -18, cy: 4, arm: 'open' }),
     K(180, 90, { la: 188, fa: -8, cy: 2, arm: 'open' }),
-    K(180, 86, { arm: 'open' }),
-    K(180, 62, { arm: 'two-hands' }),
-    K(180, 74, { arm: 'open' }),
-    K(180, 84, { arm: 'open' })
-  ];
-  // Follower walks out in front of the leader with a full right turn, then is collected into DQN.
-  const VACILA_BAR = () => [
-    K(178, 90, { la: 192, fa: -12, arm: 'open' }),
-    K(200, 66, { la: 205, fa: 35, arm: 'open' }),
-    K(240, 54, { la: 240, fa: 215, fs: 'cw', arm: 'free' }),
-    K(268, 46, { la: 262, fa: 88, fs: 'cw', arm: 'closed' }),
-    K(215, 62, { fa: 40, arm: 'open' }),
-    K(180, 84, { arm: 'open' })
-  ];
-  // Incoming leader collects the follower into closed position, then Dile Que No.
-  const DAME_BAR = () => [
-    { l: P(-137, 0, 200), f: P(-46, 4, -18), arm: 'free' },
-    { l: P(-105, -8, 285), f: P(-44, 0, -80), arm: 'free' },
-    K(-12, 46, { cx: -56, arm: 'closed' }),
-    K(-100, 56, { cx: -40, fa: 145, arm: 'closed' }),
-    K(-150, 66, { cx: -14, fa: 65, arm: 'open' }),
-    K(-180, 84, { arm: 'open' })
-  ];
+    K(180, 86, { arm: 'open' })] });
+  def('guapea-567', { keys: () => [
+    K(180, 64, { arm: 'palm' }), K(180, 74, { arm: 'open' }), K(180, 84, { arm: 'open' })] });
+  def('settle-567', { in: 0, out: 0, keys: () => [
+    K(0, 70, { arm: 'open' }), K(0, 80, { arm: 'open' }), K(0, 84, { arm: 'open' })] });
+  def('basic-123', { in: 0, out: 0, keys: () => [
+    K(0, 53, { la: -10, fa: 190, arm: 'closed' }), K(0, 49, { arm: 'closed' }), K(0, 46, { arm: 'closed' })] });
+  def('basic-567', { in: 0, out: 0, keys: () => [
+    K(0, 52, { la: 8, fa: 172, arm: 'closed' }), K(0, 49, { arm: 'closed' }), K(0, 46, { arm: 'closed' })] });
+  def('regroup-567', { in: 0, out: 0, keys: () => [
+    K(0, 60, { arm: 'free' }), K(0, 50, { arm: 'closed' }), K(0, 46, { arm: 'closed' })] });
+  def('medio-123', { in: 0, out: 0, abs: true, keys: () => [
+    K(0, 46, { cy: 10, arm: 'closed-up' }), K(0, 46, { cy: 15, arm: 'closed-up' }), K(0, 46, { cy: 9, arm: 'closed-up' })] });
+  def('medio-567', { in: 0, out: 0, abs: true, keys: () => [
+    K(0, 46, { cy: -8, arm: 'closed' }), K(0, 46, { cy: -15, arm: 'closed' }), K(0, 46, { cy: -6, arm: 'closed' })] });
+  const walkKeys = () => [K(0, 46, { cy: -1, arm: 'closed' }), K(0, 46, { cy: 1, arm: 'closed' }), K(0, 46, { cy: -1, arm: 'closed' })];
+  def('arriba-123', { in: 0, out: 0, abs: true, drift: 20, keys: walkKeys });
+  def('arriba-567', { in: 0, out: 0, abs: true, drift: 20, keys: walkKeys });
+  def('abajo-123', { in: 0, out: 0, abs: true, drift: -14, keys: walkKeys });
+  def('abajo-567', { in: 0, out: 0, abs: true, drift: -14, keys: walkKeys });
 
-  const PATTERN_DEFS = {
-    'paso-basico': {
-      label: 'Cuban Basic (Closed Embrace)',
-      bars: [[
-        K(0, 53, { la: -10, fa: 190 }), K(0, 49), K(0, 46),
-        K(0, 52, { la: 8, fa: 172 }), K(0, 49), K(0, 46)
-      ]],
-      arm: 'closed'
-    },
-    'guapea': { label: 'Guapea (Open Rueda Basic)', bars: [GUAPEA_BAR()] },
-    'dile-que-no': { label: 'Dile Que No (Closed → Open)', bars: [[...DQN_123(), ...DQN_567()]] },
-    'dile-que-si': {
-      label: 'Dile Que Sí (Open → Closed, Rotating Right)',
-      bars: [[
-        K(180, 94, { la: 195, fa: -15, arm: 'open' }), K(182, 88, { arm: 'open' }), K(192, 52),
-        K(245, 48), K(305, 47), K(360, 46)
-      ]],
-      arm: 'closed'
-    },
-    'enchufla': { label: 'Enchufla (Left Turn & Swap) + Dile Que No', bars: [[...ENCHUFLA_123(), ...DQN_567()]] },
-    'enchufla-doble': {
-      label: 'Enchufla Doble (Turn, Send Back, Turn Again)',
-      bars: [
-        [
-          ...ENCHUFLA_123(),
-          K(22, 54, { arm: 'two-hands' }),
-          K(110, 44, { la: 275, fa: -85, fs: 'cw', arm: 'open' }),
-          K(176, 82, { arm: 'open' })
-        ],
-        [...ENCHUFLA_123(), ...DQN_567()]
-      ]
-    },
-    'dame': { label: 'Dame (Leader Moves to Next Follower)', bars: [DAME_BAR()] },
-    'pelota': { label: 'Guapea with Clap, then Dame', bars: [GUAPEA_BAR(), DAME_BAR()] },
-    'festival-de-pelotas': { label: 'Chained Partner Switches', bars: [DAME_BAR(), DAME_BAR()] },
-    'la-cruz': { label: 'La Cruz (Cross the Circle)', bars: [DAME_BAR(), GUAPEA_BAR()] },
-    'vacilala': { label: 'Vacílala (Free Right Turn)', bars: [VACILA_BAR()] },
-    'vacila-con-ella': {
-      label: 'Vacila con Ella (Both Turn Right)',
-      bars: [VACILA_BAR().map((k, i) => {
-        if (i === 2) return { ...k, l: { ...k.l, a: 300, turn: 'cw' } };
-        if (i === 3) return { ...k, l: { ...k.l, a: 262, turn: 'cw' } };
-        return k;
-      })]
-    },
-    'exhibela': {
-      label: 'Exhíbela (Right Turn Under the Arm)',
-      bars: [withArm(VACILA_BAR(), ['open', 'raise-left', 'raise-left', 'closed', 'open', 'open'])]
-    },
-    'sombrero': {
-      label: 'Sombrero (Crossed-Hand Turn & Hat)',
-      bars: [[
-        K(178, 90, { la: 190, fa: -10, arm: 'crossed' }),
-        K(200, 64, { la: 205, fa: 50, fs: 'cw', arm: 'two-up' }),
-        K(250, 50, { la: 245, fa: 190, fs: 'cw', arm: 'two-up' }),
-        K(345, 36, { la: 275, fa: 272, fs: 'cw', arm: 'sombrero' }),
-        K(262, 52, { la: 255, fa: 160, arm: 'sombrero' }),
-        K(180, 84, { fs: 'ccw', arm: 'open' })
-      ]]
-    },
-    'setenta': {
-      label: 'Setenta (Hammerlock, Unwind, Enchufla)',
-      bars: [
-        [
-          K(178, 88, { la: 190, fa: -10, arm: 'two-hands' }),
-          K(195, 62, { la: 200, fa: 60, fs: 'cw', arm: 'hammer-up' }),
-          K(205, 44, { la: 205, fa: 285, fs: 'cw', arm: 'hammerlock' }),
-          K(195, 50, { la: 200, fa: 200, fs: 'ccw', arm: 'hammer-up' }),
-          K(184, 66, { la: 186, fa: 80, fs: 'ccw', arm: 'two-hands' }),
-          K(180, 84, { arm: 'two-hands' })
-        ],
-        [...ENCHUFLA_123(), ...DQN_567()]
-      ]
-    },
-    'coca-cola': {
-      label: 'Coca-Cola (Dile Que No + Left Turn)',
-      bars: [[
-        ...DQN_123(),
-        K(-102, 56, { bias: 0.42, fa: 143, arm: 'raise-left' }),
-        K(-150, 64, { fa: -70, fs: 'ccw', arm: 'raise-left' }),
-        K(-180, 84, { fs: 'ccw', arm: 'open' })
-      ]]
-    },
-    'cero': {
-      label: 'Cero (Full Rotation to the Right, Closed)',
-      bars: [[K(40, 46), K(100, 46), K(160, 46), K(230, 46), K(300, 46), K(360, 46)]],
-      arm: 'closed'
-    },
-    'cero-al-reves': {
-      label: 'Cero al Revés (Full Rotation to the Left)',
-      bars: [[K(-40, 46), K(-100, 46), K(-160, 46), K(-230, 46), K(-300, 46), K(-360, 46)]],
-      arm: 'closed'
-    },
-    'arriba': {
-      label: 'Arriba (Walk Counter-Clockwise Around the Circle)',
-      bars: [[K(0, 46, { cy: -1 }), K(0, 46, { cy: 1 }), K(0, 46, { cy: -1 }), K(0, 46, { cy: 1 }), K(0, 46, { cy: -1 }), K(0, 46, { cy: 1 })]],
-      arm: 'closed',
-      drift: 20
-    },
-    'al-medio': {
-      label: 'Al Medio (Step to the Centre & Reach Up)',
-      bars: [[
-        K(180, 94, { la: 198, fa: -18, cy: 5, arm: 'open' }),
-        K(180, 90, { la: 195, fa: -15, cy: 2, arm: 'open' }),
-        K(180, 86, { la: 232, fa: -52, arm: 'open' }),
-        K(180, 70, { la: 268, fa: -88, cy: -34, arm: 'center-up' }),
-        K(180, 64, { la: 270, fa: -90, cy: -54, arm: 'center-up' }),
-        K(180, 82, { la: 212, fa: -32, cy: -14, arm: 'open' })
-      ]]
-    }
-  };
+  // ---- Dile Que No / Sí (tied to the circle: follower crosses on the centre side) ----
+  def('dqn-123', { in: 0, out: 0, abs: true, keys: () => [
+    K(-8, 48, { bias: 0.42, arm: 'closed' }),
+    K(-32, 48, { bias: 0.42, arm: 'closed' }),
+    K(-75, 50, { bias: 0.42, la: -95, arm: 'closed' })] });
+  def('dqn-567', { in: 0, out: 180, abs: true, keys: () => [
+    K(-102, 56, { bias: 0.42, fa: 143, arm: 'closed' }),
+    K(-150, 66, { fa: 65, arm: 'open' }),
+    K(-180, 84, { arm: 'open' })] });
+  def('coca-567', { in: 0, out: 0, abs: true, keys: () => [
+    K(-102, 56, { bias: 0.42, fa: 143, arm: 'raise-left' }),
+    K(-215, 50, { la: -215, ls: 'ccw', fa: -60, fs: 'ccw', arm: 'raise-left' }),
+    K(-360, 46, { ls: 'ccw', fs: 'ccw', arm: 'closed' })] });
+  def('hookdqn-567', { in: 0, out: 180, abs: true, keys: () => [
+    K(-102, 56, { bias: 0.42, la: 40, ls: 'cw', fa: 143, arm: 'raise-right' }),
+    K(-150, 66, { la: 130, ls: 'cw', fa: 65, arm: 'raise-right' }),
+    K(-180, 84, { arm: 'open' })] });
+  def('si-123', { keys: () => [
+    K(180, 94, { la: 195, fa: -15, arm: 'open' }),
+    K(184, 84, { arm: 'raise-left' }),
+    K(200, 58, { fa: 140, fs: 'cw', arm: 'raise-left' })] });
+  def('si-567', { out: 0, keys: () => [
+    K(250, 48, { fa: 330, fs: 'cw', arm: 'raise-left' }),
+    K(310, 46, { arm: 'closed' }),
+    K(360, 46, { arm: 'closed' })] });
 
-  // Figures that should use a specific pattern rather than their first prerequisite.
-  const PATTERN_ALIAS = {
-    'prima': 'dame',
-    'puente': 'pelota',
-    'trenza': 'pelota'
-  };
+  // ---- Enchufla family: follower turns left under the arm passing on the leader's right ----
+  const enchufla = (up, end) => () => [
+    K(188, 64, { la: 200, fa: -25, arm: up }),
+    K(250, 40, { la: 268, ls: 'cw', fa: -92, fs: 'ccw', arm: up }),
+    K(352, 74, { ls: 'cw', fs: 'ccw', arm: end })];
+  def('enchufla-123', { out: 0, keys: enchufla('raise-left', 'open') });
+  def('enchufla2h-123', { out: 0, keys: enchufla('two-up', 'two-hands') });
+  def('enchuflaR-123', { out: 0, keys: enchufla('raise-right', 'right-right') });
+  def('enchuflaX-123', { out: 0, keys: enchufla('two-up', 'crossed') });
+  def('check-567', { in: 0, out: 180, keys: () => [
+    K(15, 54, { arm: 'two-hands' }),
+    K(250, 44, { la: 265, ls: 'ccw', fa: -88, fs: 'cw', arm: 'open' }),
+    K(180, 84, { ls: 'ccw', fs: 'cw', arm: 'open' })] });
+  const mambo = (dx) => () => R3('free', [
+    [[-8 + dx, 14, 0], [8 + dx, -14, 0]],
+    [[-8 - dx, 14, 0], [8 - dx, -14, 0]],
+    [[-8 + dx, 14, 0], [8 + dx, -14, 0]]]);
+  def('mambo-567', { in: 0, out: 0, keys: mambo(5) });
+  def('mambo-123', { in: 0, out: 0, keys: mambo(-5) });
+
+  // ---- Follower's travelling right turns across the leader's front, to his right side ----
+  const vacila123 = (a, lead) => () => [
+    K(184, 84, { la: 190, fa: -5, arm: a[0] }),
+    K(215, 62, { la: lead ? 280 : 205, ls: lead ? 'cw' : '', fa: 150, fs: 'cw', arm: a[1] }),
+    K(250, 52, { la: lead ? 20 : 225, ls: lead ? 'cw' : '', fa: 340, fs: 'cw', arm: a[2] })];
+  const vacila567 = (a, lead) => () => [
+    K(290, 48, { la: lead ? 130 : 245, ls: lead ? 'cw' : '', fa: 140, fs: 'cw', arm: a[3] }),
+    K(330, 44, { la: 262, ls: lead ? 'cw' : '', fa: 200, arm: a[4] }),
+    K(360, 38, { la: 285, fa: 250, arm: a[5] })];
+  const VAC = ['open', 'free', 'free', 'free', 'free', 'closed'];
+  const SOM = ['crossed', 'two-up', 'two-up', 'crossed', 'two-up', 'sombrero'];
+  const SOR = ['right-right', 'raise-right', 'raise-right', 'raise-right', 'raise-right', 'hat-r'];
+  def('vacila-123', { keys: vacila123(VAC) });
+  def('vacila-567', { out: 0, keys: vacila567(VAC) });
+  def('vacilaL-123', { keys: vacila123(VAC, true) });
+  def('vacilaL-567', { out: 0, keys: vacila567(VAC, true) });
+  def('sombrero-123', { keys: vacila123(SOM) });
+  def('hat-567', { out: 0, keys: vacila567(SOM) });
+  def('sombreroR-123', { keys: vacila123(SOR) });
+  def('hat1-567', { out: 0, keys: vacila567(SOR) });
+  def('hatpose-567', { in: 0, out: 0, keys: () => [
+    K(0, 50, { la: -40, fa: -140, arm: 'two-up' }),
+    K(0, 40, { la: -70, fa: -110, arm: 'two-up' }),
+    K(0, 36, { la: -80, fa: -100, arm: 'sombrero' })] });
+  def('crossleft-567', { in: 0, out: 180, keys: () => [
+    K(-60, 44, { la: -90, fa: 150, fs: 'ccw', arm: 'two-up' }),
+    K(-130, 40, { la: -90, fa: -30, fs: 'ccw', arm: 'two-up' }),
+    K(-180, 34, { la: -95, fa: -85, fs: 'ccw', arm: 'front' })] });
+  def('kiss-123', { keys: () => [
+    K(180, 30, { la: 262, fa: 278, arm: 'front' }),
+    K(180, 26, { la: 255, fa: 285, arm: 'sombrero' }),
+    K(180, 22, { la: 240, fa: 300, arm: 'sombrero' })] });
+  def('exhibe-123', { in: 0, out: 0, keys: () => [
+    K(0, 52, { la: -8, fa: 188, arm: 'closed' }),
+    K(-10, 50, { arm: 'closed' }),
+    K(-25, 50, { la: -50, arm: 'raise-left' })] });
+  def('exhibe-567', { in: 0, out: 0, keys: () => [
+    K(-35, 50, { la: -60, fa: 290, fs: 'cw', arm: 'raise-left' }),
+    K(-20, 48, { la: -40, fa: 70, fs: 'cw', arm: 'raise-left' }),
+    K(0, 46, { fs: 'cw', arm: 'closed' })] });
+  def('sacala-123', { in: 0, out: 0, abs: true, keys: () => R3('right-right', [
+    [[-18, 6, -75], [22, -12, -95]],
+    [[-18, 6, -80], [16, -34, -90]],
+    [[-18, 6, -85], [8, -54, -90]]]) });
+  def('sacala-567', { in: 0, out: 0, abs: true, keys: () => R3('raise-right', [
+    [[-18, 6, -85], [8, -44, 20, 'cw']],
+    [[-18, 6, -80], [18, -20, 110, 'cw']],
+    [[-18, 6, -75], [26, -2, 262, 'cw'], 'closed']]) });
+  def('paseo-123', { in: 0, out: 0, abs: true, keys: () => [
+    K(-50, 40, { la: -85, fa: 215, arm: 'open' }),
+    K(-110, 40, { la: -90, fa: 190, arm: 'open' }),
+    K(-165, 40, { la: -95, fa: 120, arm: 'open' })] });
+  def('paseo-567', { in: 0, out: 0, abs: true, keys: () => [
+    K(-120, 40, { la: -90, fa: -30, arm: 'open' }),
+    K(-60, 40, { la: -88, fa: -10, arm: 'open' }),
+    K(0, 40, { la: -80, fa: -100, arm: 'closed' })] });
+  def('rollin-123', { keys: () => [
+    K(180, 70, { fa: 40, fs: 'cw', arm: 'open' }),
+    K(180, 44, { fa: 130, fs: 'cw', arm: 'open' }),
+    K(185, 24, { fa: 185, arm: 'wrap' })] });
+  def('rollout-567', { keys: () => [
+    K(180, 44, { fa: 120, fs: 'ccw', arm: 'open' }),
+    K(180, 70, { fa: 30, fs: 'ccw', arm: 'open' }),
+    K(180, 84, { arm: 'open' })] });
+  def('cocaout-567', { out: 0, keys: () => [
+    K(140, 40, { fa: 60, fs: 'ccw', arm: 'raise-left' }),
+    K(60, 44, { fa: -100, fs: 'ccw', arm: 'raise-left' }),
+    K(0, 44, { fs: 'ccw', arm: 'closed' })] });
+  def('orbitcw-567', { keys: () => [
+    K(330, 40, { la: 270, fa: 90, arm: 'two-up-own' }),
+    K(70, 34, { la: 270, fa: 180, arm: 'two-up-own' }),
+    K(170, 34, { la: 270, fa: 268, arm: 'front' })] });
+  def('orbitccw-123', { in: 0, out: 0, keys: () => [
+    K(-50, 40, { la: -90, fa: 200, arm: 'open' }),
+    K(-120, 40, { la: -90, fa: 150, arm: 'open' }),
+    K(-180, 36, { la: -90, fa: 90, arm: 'open' })] });
+  def('orbitccw-567', { in: 0, out: 180, keys: () => [
+    K(-230, 34, { la: -90, fa: 20, arm: 'behind' }),
+    K(-262, 32, { la: -90, fa: -40, arm: 'behind' }),
+    K(-270, 30, { la: -90, fa: -90, arm: 'behind' })] });
+  const walkHalf = () => [
+    K(60, 30, { arm: 'two-hands' }), K(120, 30, { arm: 'two-hands' }), K(180, 30, { arm: 'two-hands' })];
+  def('walk-123', { in: 0, out: 180, keys: walkHalf });
+  def('walk-567', { in: 0, out: 180, keys: walkHalf });
+
+  // ---- Hammerlock / right-to-right entries (follower walks out and round, no net swap / swap) ----
+  const hammer123 = (a0, a1) => () => [
+    K(184, 82, { la: 190, fa: 0, arm: a0 }),
+    K(210, 60, { la: 210, fa: 150, fs: 'cw', arm: a1 }),
+    K(235, 48, { la: 232, fa: 330, fs: 'cw', arm: a1 })];
+  def('hammer-123', { keys: hammer123('two-hands', 'hammer-up') });
+  def('hammerR-123', { keys: hammer123('crossed', 'hammer-up') });
+  def('hammerwalk-567', { keys: () => [
+    K(225, 46, { la: 225, fa: 120, fs: 'cw', arm: 'hammer-up' }),
+    K(200, 44, { fa: 260, fs: 'cw', arm: 'hammerlock' }),
+    K(180, 46, { fs: 'cw', arm: 'hammerlock' })] });
+  const dedo123 = (a0, a1) => () => [
+    K(184, 82, { la: 190, fa: 0, arm: a0 }),
+    K(215, 60, { fa: 150, fs: 'cw', arm: a1 }),
+    K(260, 50, { fa: 330, fs: 'cw', arm: a1 })];
+  const dedo567 = (a0, a1) => () => [
+    K(300, 52, { fa: 120, fs: 'cw', arm: a1 }),
+    K(335, 62, { fa: 150, arm: a0 }),
+    K(360, 76, { arm: a0 })];
+  def('dedo-123', { keys: dedo123('right-right', 'raise-right') });
+  def('dedowalk-567', { out: 0, keys: dedo567('right-right', 'raise-right') });
+  def('dedoX-123', { keys: dedo123('crossed', 'two-up') });
+  def('dedowalkX-567', { out: 0, keys: dedo567('crossed', 'two-up') });
+
+  // ---- Shadow positions (both face the centre) ----
+  def('shadowin-123', { abs: true, out: 0, keys: () => R3('shadow', [
+    [[30, 4, 190], [-34, 0, -10], 'right-right'],
+    [[14, 14, 230], [-10, -8, -60], 'crossed'],
+    [[-8, 16, 268], [8, -10, -90]]]) });
+  def('shadow-567', { abs: true, in: 0, out: 0, keys: () => R3('shadow', [
+    [[2, 16, 270], [-2, -10, -90]], [[10, 16, 272], [-10, -10, -92]], [[12, 16, 270], [-12, -10, -90]]]) });
+  def('shadow-123', { abs: true, in: 0, out: 0, keys: () => R3('shadow', [
+    [[-2, 16, 270], [2, -10, -90]], [[-10, 16, 268], [10, -10, -88]], [[-12, 16, 270], [12, -10, -90]]]) });
+  def('shadowout-123', { abs: true, in: 0, out: 0, keys: () => [
+    ...R3('raise-right', [[[0, 16, 270], [0, -10, -90]], [[-14, 10, 300], [12, -6, -170, 'ccw']]]),
+    K(0, 70, { arm: 'right-right' })] });
+  def('frontin-567', { abs: true, in: 0, out: 0, keys: () => R3('front', [
+    [[-20, -4, -40], [20, 6, 200], 'right-right'],
+    [[-4, -12, -80], [8, 12, 230], 'crossed'],
+    [[4, -14, -90], [-2, 14, 268]]]) });
+  def('frontrock-123', { abs: true, in: 0, out: 0, keys: () => R3('front', [
+    [[10, -14, -90], [-10, 14, 270]], [[14, -14, -90], [-14, 14, 270]], [[8, -14, -90], [-8, 14, 270]]]) });
+  def('frontrock-567', { abs: true, in: 0, out: 0, keys: () => R3('front', [
+    [[-2, -14, -90], [0, 14, 270]], [[-6, -14, -90], [-10, 12, 270]], [[-4, -14, -90], [-22, 8, 275]]]) });
+  def('around-123', { abs: true, in: 0, out: 180, keys: () => R3('two-up', [
+    [[0, 0, -90], [-30, 6, 300, 'cw']],
+    [[0, 0, -85], [-30, -24, 80, 'cw']],
+    [[0, 0, -80], [-8, -40, 220, 'cw']]]) });
+
+  // ---- Leader's own turns ----
+  def('alarde-567', { out: 0, keys: () => [
+    K(170, 56, { arm: 'alarde' }),
+    K(95, 34, { la: 95, ls: 'ccw', fa: -10, arm: 'alarde' }),
+    K(0, 74, { ls: 'ccw', fs: 'cw', arm: 'open' })] });
+  def('alardeshort-567', { in: 0, out: 0, keys: () => [
+    K(0, 56, { la: -30, arm: 'alarde' }),
+    K(0, 44, { la: -60, fa: -120, arm: 'alarde' }),
+    K(0, 38, { la: -75, fa: -105, arm: 'free' })] });
+  const hook = (arm) => () => [
+    K(0, 62, { la: 120, ls: 'cw', arm }),
+    K(0, 52, { la: 250, ls: 'cw', arm }),
+    K(0, 46, { ls: 'cw', arm: 'closed' })];
+  def('hook-567', { in: 0, out: 0, keys: hook('behind') });
+  def('hookup-567', { in: 0, out: 0, keys: hook('two-up-own') });
+  const under = () => [
+    K(0, 56, { la: 120, ls: 'cw', arm: 'raise-own' }),
+    K(0, 60, { la: 250, ls: 'cw', arm: 'raise-own' }),
+    K(0, 70, { ls: 'cw', arm: 'open' })];
+  def('under-123', { in: 0, out: 0, keys: under });
+  def('under-567', { in: 0, out: 0, keys: under });
+  def('prima-123', { keys: () => [
+    K(180, 94, { la: 195, fa: -15, arm: 'open' }),
+    K(180, 78, { arm: 'open' }),
+    K(188, 38, { arm: 'closed-up' })] });
+  def('prima-567', { out: 0, keys: () => [
+    K(250, 38, { arm: 'closed-up' }), K(310, 38, { arm: 'closed-up' }), K(360, 40, { arm: 'closed-up' })] });
+
+  // ---- Partner changes. `west` = follower currently stands on the -x (Guapea) side of her slot. ----
+  const arrive = (west, armEnd) => (west
+    ? [{ l: P(-137, 0, 200), f: P(-46, 4, -18), arm: 'free' },
+       { l: P(-105, -8, 285), f: P(-44, 0, -80), arm: 'free' },
+       K(-12, 46, { cx: -30, arm: armEnd })]
+    : [{ l: P(-120, 0, 0), f: P(36, 2, 195), arm: 'free' },
+       { l: P(-70, -8, 0), f: P(33, 3, 200), arm: 'free' },
+       K(-8, 46, { cx: 8, arm: armEnd })]);
+  def('dame-123', { abs: true, out: 0, travel: { t0: -0.4, t1: 2, shift: 1 }, keys: (c) => arrive(c.west, 'closed') });
+  def('dame2-123', { abs: true, out: 0, travel: { t0: -0.4, t1: 2, shift: 2 }, keys: (c) => arrive(c.west, 'closed') });
+  def('cruz-123', { abs: true, out: 0, travel: { t0: -0.4, t1: 2, shift: 2, cross: true }, keys: (c) => arrive(c.west, 'closed') });
+  def('scatter-123', { abs: true, out: 0, travel: { t0: -0.4, t1: 2, shift: 1, random: true, cross: true }, keys: (c) => arrive(c.west, 'closed') });
+  def('release-567', { abs: true, out: 0, travel: { t0: -0.8, t1: 2, shift: 1 }, keys: (c) => arrive(c.west, 'closed') });
+  def('releaseclap-567', { abs: true, out: 0, travel: { t0: -0.8, t1: 2, shift: 1 }, keys: (c) => arrive(c.west, 'clap-mid') });
+  def('tarro-123', { abs: true, in: 0, out: 0, travel: { t0: 0, t1: 2, shift: 1 }, keys: () => [
+    K(0, 50, { arm: 'raise-left' }), K(0, 46, { arm: 'free' }), K(0, 46, { arm: 'closed' })] });
+  def('tocenter-567', { abs: true, in: 0, out: 0, keys: () => R3('free', [
+    [[-40, -20, -60], [36, 2, 190]], [[-30, -70, -90], [36, 4, 190]], [[-24, -108, -90], [36, 4, 190], 'arms-out']]) });
+  def('skate-123', { abs: true, in: 0, out: 0, keys: () => R3('arms-out', [
+    [[-16, -108, -90], [40, 6, 200]], [[-6, -108, -90], [38, 4, 195]], [[-2, -108, -90], [36, 4, 190]]]) });
+  def('skate-567', { abs: true, in: 0, out: 0, keys: () => R3('arms-out', [
+    [[-12, -108, -90], [36, 0, 190]], [[-24, -108, -90], [38, 4, 195]], [[-28, -108, -90], [36, 4, 190]]]) });
+
+  // ---- Claps & group calls ----
+  const clap1 = (mode, crouch) => () => [
+    K(180, 92, { la: 250, fa: -70, arm: mode, lc: crouch, fc: crouch }),
+    K(180, 90, { la: 215, fa: -35, arm: 'free', lc: crouch * 0.3, fc: crouch * 0.3 }),
+    K(180, 86, { arm: 'open' })];
+  def('fly-123', { abs: true, keys: clap1('clap-high', 0) });
+  def('linea-123', { abs: true, keys: clap1('clap-mid', 0.15) });
+  def('rolin-123', { abs: true, keys: clap1('clap-low', 1) });
+  def('tres-123', { abs: true, keys: () => [
+    K(180, 90, { la: 250, fa: -70, arm: 'clap-high' }),
+    K(180, 90, { la: 250, fa: -70, arm: 'clap-mid', lc: 0.2, fc: 0.2 }),
+    K(180, 90, { la: 250, fa: -70, arm: 'clap-low', lc: 1, fc: 1 })] });
+  def('clap7-567', { abs: true, keys: () => [
+    K(180, 64, { arm: 'palm' }),
+    K(180, 78, { la: 225, fa: -45, arm: 'free' }),
+    K(180, 86, { la: 265, fa: -80, arm: 'clap-mid' })] });
+  def('inout-123', { abs: true, in: 0, out: 0, keys: () => R3('free', [
+    [[-30, -14, -90], [30, 8, -90]], [[-30, -34, -90], [30, 16, -90]], [[-30, -30, -90], [30, 14, -90]]]) });
+  def('outin-567', { abs: true, in: 0, out: 0, keys: () => R3('free', [
+    [[-30, -8, -90], [30, -10, -90]], [[-28, 8, -80], [30, -28, -90]], [[-28, 4, -60], [30, -6, -120]]]) });
+  def('flor-123', { abs: true, in: 0, out: 0, keys: () => R3('arms-out', [
+    [[-30, -30, -90, '', 0.3], [30, 8, -90], 'arms-out'],
+    [[-30, -60, -90, '', 0.7], [30, 16, -90], 'center-up'],
+    [[-30, -56, -90, '', 0.4], [30, 14, -90], 'center-up']]) });
+  def('flor-567', { abs: true, in: 0, out: 0, keys: () => R3('arms-out', [
+    [[-30, -20, -90], [30, -30, -90, '', 0.3], 'center-up'],
+    [[-30, 6, -90], [30, -60, -90, '', 0.7], 'arms-out'],
+    [[-30, 4, -90], [30, -56, -90, '', 0.4], 'arms-out']]) });
+  def('centerclap-567', { abs: true, in: 0, out: 0, keys: () => R3('free', [
+    [[-44, 6, -40], [36, 0, 190]], [[-30, -30, -90], [36, 2, 190]], [[-30, -34, -90], [36, 2, 190], 'clap-mid']]) });
+  def('spinout-123', { abs: true, in: 0, out: 0, keys: () => R3('free', [
+    [[-34, -12, -200, 'ccw'], [36, 6, 200]],
+    [[-40, 4, -330, 'ccw'], [30, -26, 270]],
+    [[-44, 4, 0, 'ccw'], [30, -30, 270], 'clap-mid']]) });
 
   const BEAT_T = [0, 1, 2, 4, 5, 6]; // beats 1,2,3,5,6,7 inside an 8-count bar
   const L_FEET = ['L', 'R', 'L', 'R', 'L', 'R'];
   const F_FEET = ['R', 'L', 'R', 'L', 'R', 'L'];
 
-  function compilePattern(id, def) {
+  const rotKey = (k, R) => {
+    if (!R) return k;
+    const one = (p) => ({ ...p, x: -p.x, y: -p.y, a: p.a + 180 });
+    return { l: one(k.l), f: one(k.f), arm: k.arm };
+  };
+
+  // Chain block ids (one per half-bar) into a keyframe list plus travel windows.
+  function chainBlocks(names) {
+    const list = names.slice();
+    if (list.length % 2) list.push('stay');
+    const T = (list.length / 2) * 8;
     const keys = [];
-    def.bars.forEach((bar, b) => {
-      bar.forEach((k, i) => {
-        keys.push({
-          t: b * 8 + BEAT_T[i],
-          arm: k.arm || def.arm || 'open',
-          l: { x: k.l.x * POS_SCALE, y: k.l.y * POS_SCALE, a: k.l.a, turn: k.l.turn || '', foot: L_FEET[i] },
-          f: { x: k.f.x * POS_SCALE, y: k.f.y * POS_SCALE, a: k.f.a, turn: k.f.turn || '', foot: F_FEET[i] }
-        });
-      });
+    const windows = [];
+    let phiNow = null;
+    let drift = 0;
+    let lastKey = null;
+    list.forEach((nm, hi) => {
+      const base = Math.floor(hi / 2) * 8 + (hi % 2 ? 4 : 0);
+      const blk = BLOCKS[nm];
+      let made;
+      if (!blk) {
+        // 'stay' or an unknown id: hold the current position, stepping in place.
+        const src = lastKey || BLOCKS['guapea-123'].keys({})[2];
+        made = [0, 1, 2].map(() => ({ l: { ...src.l, turn: '' }, f: { ...src.f, turn: '' }, arm: src.arm }));
+      } else {
+        const start = phiNow === null ? blk.in : phiNow;
+        const R = blk.abs ? 0 : Math.round(wrap180(start - blk.in) / 180) * 180;
+        const west = Math.abs(wrap180(start - 180)) < 90;
+        made = blk.keys({ west }).map((k) => rotKey(k, R));
+        phiNow = blk.out + R;
+        if (blk.drift) drift = blk.drift;
+        if (blk.travel) {
+          const from = mod(base - 2, T);
+          windows.push({ from, t0: Math.max(0, base + blk.travel.t0), t1: base + blk.travel.t1, shift: blk.travel.shift, cross: !!blk.travel.cross, random: !!blk.travel.random });
+        }
+      }
+      made.forEach((k, i) => keys.push({ ...k, t: base + i }));
+      lastKey = made[2];
+    });
+    return { keys, T, windows, drift };
+  }
+
+  function compilePattern(id, def) {
+    const keys = def.keys.map((k) => {
+      const bi = BEAT_T.indexOf(k.t % 8);
+      const one = (p, feet) => ({ x: p.x * POS_SCALE, y: p.y * POS_SCALE, a: p.a, turn: p.turn || '', c: p.c || 0, foot: feet[bi] });
+      return { t: k.t, arm: k.arm || 'open', l: one(k.l, L_FEET), f: one(k.f, F_FEET) };
     });
     const n = keys.length;
-    const T = def.bars.length * 8;
+    const T = def.T;
     const first = keys[0];
     const last = keys[n - 1];
     const jump = (w) => Math.hypot(last[w].x - first[w].x, last[w].y - first[w].y);
     const pat = {
       id, label: def.label, keys, n, T,
-      numBars: def.bars.length,
+      numBars: T / 8,
+      windows: def.windows || [],
       drift: (def.drift || 0) * POS_SCALE,
       // A pattern that does not end where it starts fades back to its start pose instead of sliding.
       resetF: jump('f') > 34,
@@ -309,11 +499,11 @@ window.SalsaApp = window.SalsaApp || {};
   function keyVal(pat, w, idx, cyclic) {
     if (!cyclic) {
       const k = pat.keys[Math.max(0, Math.min(pat.n - 1, idx))];
-      return { t: k.t, x: k[w].x, y: k[w].y, a: k[w].a };
+      return { t: k.t, x: k[w].x, y: k[w].y, a: k[w].a, c: k[w].c };
     }
     const loops = Math.floor(idx / pat.n);
     const k = pat.keys[mod(idx, pat.n)];
-    return { t: k.t + loops * pat.T, x: k[w].x, y: k[w].y, a: k[w].a + loops * pat.loopDelta[w] };
+    return { t: k.t + loops * pat.T, x: k[w].x, y: k[w].y, a: k[w].a + loops * pat.loopDelta[w], c: k[w].c };
   }
 
   // Monotone cubic tangent: smooth through keys, never overshoots (so rock steps settle cleanly).
@@ -349,26 +539,27 @@ window.SalsaApp = window.SalsaApp || {};
   function sampleWho(pat, w, t, hold) {
     if (hold && hold.active(t)) {
       const k = pat.keys[hold.keyIdx][w];
-      return { x: k.x, y: k.y, a: k.a, spin: '' };
+      return { x: k.x, y: k.y, a: k.a, c: k.c, spin: '' };
     }
     const reset = w === 'l' ? pat.resetL && !(hold && hold.wraps) : pat.resetF;
     const i = segIndex(pat, t);
     if (reset && i === pat.n - 1) {
       const k = t > pat.T - RESET_SWAP ? pat.keys[0][w] : pat.keys[pat.n - 1][w];
-      return { x: k.x, y: k.y, a: k.a, spin: '' };
+      return { x: k.x, y: k.y, a: k.a, c: k.c, spin: '' };
     }
     const cyc = !reset;
     const p0 = keyVal(pat, w, i - 1, cyc);
     const p1 = keyVal(pat, w, i, cyc);
     const p2 = keyVal(pat, w, i + 1, cyc);
     const p3 = keyVal(pat, w, i + 2, cyc);
-    if (p2.t <= p1.t) return { x: p1.x, y: p1.y, a: p1.a, spin: '' };
+    if (p2.t <= p1.t) return { x: p1.x, y: p1.y, a: p1.a, c: p1.c, spin: '' };
     const s = (t - p1.t) / (p2.t - p1.t);
     const nextKey = pat.keys[mod(i + 1, pat.n)][w];
     return {
       x: hermite(p0, p1, p2, p3, s, (p) => p.x),
       y: hermite(p0, p1, p2, p3, s, (p) => p.y),
       a: hermite(p0, p1, p2, p3, s, (p) => p.a),
+      c: Math.max(0, lerp(p1.c, p2.c, smooth(s))),
       spin: s > 0.03 && s < 0.97 ? nextKey.turn : ''
     };
   }
@@ -474,46 +665,43 @@ window.SalsaApp = window.SalsaApp || {};
   }
 
   const compiled = {};
-  function getPattern(id) {
-    if (!compiled[id] && PATTERN_DEFS[id]) compiled[id] = compilePattern(id, PATTERN_DEFS[id]);
-    return compiled[id] || null;
+  const CATEGORY_ANIM = {
+    'basic': ['basic-123', 'basic-567'],
+    'partner-change': ['dame-123', 'dqn-567'],
+    'enchufla': ['enchufla-123', 'settle-567', 'dqn-123', 'dqn-567'],
+    'turns': ['vacila-123', 'vacila-567', 'dqn-123', 'dqn-567'],
+    'arm-lock': ['sombrero-123', 'hat-567', 'dqn-123', 'dqn-567'],
+    'group-call': ['guapea-123', 'guapea-567']
+  };
+
+  function patternFromAnim(anim) {
+    const key = anim.join('|');
+    if (!compiled[key]) compiled[key] = compilePattern(key, chainBlocks(anim));
+    return compiled[key];
   }
 
+  // A figure is animated from its own block chain (fig.anim); only figures without one fall back
+  // to a generic chain for their category, and say so under the canvas.
   function resolvePattern(fig) {
-    const exact = getPattern(PATTERN_ALIAS[fig.id] || fig.id);
-    if (exact) return { ...exact, isExact: !PATTERN_ALIAS[fig.id], note: PATTERN_ALIAS[fig.id] ? `Simplified motion: ${exact.label} — arm work not shown.` : '' };
-    const builds = fig.buildsOn || [];
-    for (const pid of builds) {
-      const p = getPattern(pid);
-      if (p) return { ...p, isExact: false, note: `Base motion only: ${p.label} — this figure’s own arm work is not animated yet.` };
-    }
-    const catMap = {
-      'basic': 'paso-basico',
-      'partner-change': 'dame',
-      'enchufla': 'enchufla',
-      'turns': 'vacilala',
-      'arm-lock': 'sombrero',
-      'group-call': 'al-medio'
+    const own = Array.isArray(fig.anim) && fig.anim.length ? fig.anim : null;
+    const pat = patternFromAnim(own || CATEGORY_ANIM[fig.category] || CATEGORY_ANIM['group-call']);
+    return {
+      ...pat,
+      base: pat,
+      label: fig.name || 'Figure',
+      isExact: !!own && fig.animExact !== false,
+      note: !own
+        ? 'No animation defined for this figure — showing a generic one for its category.'
+        : fig.animExact === false
+        ? 'Approximate animation — check the description and a video for the exact arm work.'
+        : ''
     };
-    const p = getPattern(catMap[fig.category] || 'guapea');
-    return { ...p, isExact: false, note: `Base motion only: ${p.label} — this figure’s own arm work is not animated yet.` };
   }
 
   // ---- Partner changes: when leaders travel, and how far ----
   // from = time of the key whose pose the leader holds until he leaves (t0); t1 = arrival.
   function travelConfig(fig, pat) {
-    const T = pat.T;
-    const one = (shift, extra = {}) => [{ from: T - 2, t0: 0, t1: 2, shift, ...extra }];
-    const id = fig ? fig.id : '';
-    if (id === 'tarro') return { windows: [], fake: true };
-    if (pat.id === 'la-cruz') return { windows: one(2, { t1: 2.6, cross: true }) };
-    if (pat.id === 'festival-de-pelotas') {
-      return { windows: [{ from: T - 2, t0: 0, t1: 2, shift: 1 }, { from: 6, t0: 8, t1: 10, shift: 1 }] };
-    }
-    if (pat.id === 'pelota') return { windows: [{ from: 6, t0: 8, t1: 10, shift: 1 }] };
-    if (id === 'enchufla-y-dame' && pat.id === 'enchufla') return { windows: [{ from: 2, t0: 2, t1: 4, shift: 1 }] };
-    if (pat.id === 'dame') return { windows: one(id === 'dame-dos' ? 2 : 1) };
-    return { windows: [] };
+    return { windows: pat.windows, fake: false };
   }
 
   // Leader "hold" helper: stay on the key pose between `from` and `t0` (may wrap past the loop point).
@@ -557,6 +745,50 @@ window.SalsaApp = window.SalsaApp || {};
     { l: { main: '#4da3ff', dark: '#1d5aa3', light: '#9cccff', skin: '#f2c9a5' }, f: { main: '#b9dcff', dark: '#5f8fbf', light: '#e3f1ff', skin: '#f2c9a5' } }
   ];
 
+  // ---- Who ends up with whom. Normal partner changes advance every leader by `shift` slots;
+  // a "random" window (scatter calls) re-pairs everyone with a seeded shuffle where nobody keeps
+  // their partner, different on every loop.
+  function derangement(seed) {
+    let x = (seed * 2654435761 + 12345) >>> 0;
+    const rnd = () => { x = (x * 1664525 + 1013904223) >>> 0; return x / 4294967296; };
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const d = [];
+      for (let k = 0; k < RUEDA_N; k++) d.push(k);
+      for (let k = RUEDA_N - 1; k > 0; k--) {
+        const j = Math.floor(rnd() * (k + 1));
+        const tmp = d[k]; d[k] = d[j]; d[j] = tmp;
+      }
+      if (d.every((v, k) => v !== k)) return d;
+    }
+    return [1, 2, 3, 0];
+  }
+
+  function windowShift(win, loop, wIdx, slot) {
+    if (!win.random) return win.shift;
+    const cur = mod(slot, RUEDA_N);
+    const d = derangement(loop * 7 + wIdx + 1);
+    return mod(d[cur] - cur, RUEDA_N) || 1;
+  }
+
+  function loopStartSlots(pat, loop) {
+    if (!pat.slotCache) {
+      const first = [];
+      for (let i = 0; i < RUEDA_N; i++) first.push(i);
+      pat.slotCache = [first];
+    }
+    const cache = pat.slotCache;
+    const want = Math.max(0, loop);
+    while (cache.length <= want) {
+      const lp = cache.length - 1;
+      cache.push(cache[lp].map((start) => {
+        let slot = start;
+        pat.windows.forEach((win, w) => { slot += windowShift(win, lp, w, slot); });
+        return slot;
+      }));
+    }
+    return cache[want];
+  }
+
   function travelFacing(aFrom, aTo, centerFacing, w) {
     let total = wrap180(aTo - aFrom);
     const viaCenter = wrap180(centerFacing - aFrom);
@@ -575,7 +807,6 @@ window.SalsaApp = window.SalsaApp || {};
     const T = pat.T;
     const loop = Math.floor(tau / T);
     const t = tau - loop * T;
-    const totalShift = cfg.windows.reduce((sum, wn) => sum + wn.shift, 0);
     const arm = sampleArm(pat, t);
 
     const fLocal = sampleWho(pat, 'f', t, null);
@@ -650,18 +881,29 @@ window.SalsaApp = window.SalsaApp || {};
       return {
         x: RUEDA_R * Math.cos(beta) + (local.x * c - local.y * s) * RUEDA_SCALE,
         y: RUEDA_R * Math.sin(beta) + (local.x * s + local.y * c) * RUEDA_SCALE,
-        a: local.a + rho / DEG
+        a: local.a + rho / DEG,
+        c: local.c || 0
       };
+    };
+    // Which follower slot leader i is at (before any window still in progress) at pattern time `time`.
+    const startSlots = loopStartSlots(pat.base || pat, loop);
+    const leaderSlot = (i, time) => {
+      let slot = startSlots[i];
+      for (let w = 0; w < cfg.windows.length; w++) {
+        const cand = cfg.windows[w];
+        const sh = windowShift(cand, loop, w, slot);
+        if (time >= cand.t1) slot += sh;
+        else if (time >= cand.t0) return { slot, win: cand, shift: sh };
+        else break;
+      }
+      return { slot, win: null, shift: 0 };
     };
     const leaderWorld = (i, time) => {
       // Pure function of time so the travel trail can be sampled backwards.
-      let adv = 0;
-      let wn = null;
-      for (const cand of cfg.windows) {
-        if (time >= cand.t1) adv += cand.shift;
-        else if (time >= cand.t0) { wn = cand; break; } else break;
-      }
-      const slot = i + loop * totalShift + adv;
+      const st = leaderSlot(i, time);
+      const wn = st.win;
+      const slot = st.slot;
+      const wnShift = st.shift;
       if (!wn) {
         let loc = sampleWho(pat, 'l', time, hold);
         if (cfg.fake) loc = fakeOffset(loc, time);
@@ -669,7 +911,7 @@ window.SalsaApp = window.SalsaApp || {};
       }
       const w = smooth((time - wn.t0) / (wn.t1 - wn.t0));
       const A = place(slot, leaderKeyAt(wn.from));
-      const B = place(slot + wn.shift, sampleWho(pat, 'l', wn.t1, null));
+      const B = place(slot + wnShift, sampleWho(pat, 'l', wn.t1, null));
       let x;
       let y;
       if (wn.cross) {
@@ -687,7 +929,7 @@ window.SalsaApp = window.SalsaApp || {};
         while (dTh > 0.05) dTh -= Math.PI * 2;
         while (dTh < -Math.PI * 2) dTh += Math.PI * 2;
         const th = thA + dTh * w;
-        const rad = lerp(Math.hypot(A.x, A.y), Math.hypot(B.x, B.y), w) - 14 * wn.shift * Math.sin(Math.PI * w);
+        const rad = lerp(Math.hypot(A.x, A.y), Math.hypot(B.x, B.y), w) - 24 * wnShift * Math.sin(Math.PI * w);
         x = rad * Math.cos(th);
         y = rad * Math.sin(th);
       }
@@ -704,7 +946,8 @@ window.SalsaApp = window.SalsaApp || {};
       });
     }
     for (let i = 0; i < RUEDA_N; i++) {
-      const slotNow = i + loop * totalShift + advanced + (win && winW >= 0.5 ? win.shift : 0);
+      const stNow = leaderSlot(i, t);
+      const slotNow = stNow.slot + (stNow.win && winW >= 0.5 ? stNow.shift : 0);
       dancers.push({
         role: 'l', pose: leaderWorld(i, t), gait: lGait,
         alpha: dimL * fade, colors: RUEDA_COLORS[i].l,
@@ -735,9 +978,10 @@ window.SalsaApp = window.SalsaApp || {};
     const shHalf = isF ? 11.5 : 14;
     const hs = g.hipShift;
     const bob = g.bob;
-    const hipZ = 43 * hgt - bob;
+    const crouch = (pose.c || 0) * 16;
+    const hipZ = 43 * hgt - bob - crouch;
     const sl = -0.35 * hs;
-    const Z = (z) => z * hgt - bob;
+    const Z = (z) => z * hgt - bob - crouch * 1.25;
     const sk = {
       pose,
       hipL: pt(pose, 0, hs - 6, hipZ + (hs < 0 ? 0.9 : -0.9) * Math.min(1, Math.abs(hs) / 3)),
@@ -849,6 +1093,66 @@ window.SalsaApp = window.SalsaApp || {};
         h.LR = reach(skL.shR);
         h.FL = reach(skF.shL);
         h.FR = reach(skF.shR);
+        break;
+      }
+      case 'palm': // Guapea: joined hand stays low, free palms tap
+        join(midZ(skL.shL, skF.shR, 49), 'LL', 'FR');
+        join(midZ(skL.shR, skF.shL, 58), 'LR', 'FL');
+        break;
+      case 'closed-up':
+        join(midZ(skL.shL, skF.shR, Math.max(skL.headZ, skF.headZ) + 10), 'LL', 'FR');
+        h.LR = pt(skF.pose, -2, -10, skF.shL.z - 8);
+        h.FL = pt(skL.pose, 2, 13.5, skL.shR.z - 3);
+        break;
+      case 'right-right':
+        join(midZ(skL.shR, skF.shR, 52), 'LR', 'FR');
+        break;
+      case 'raise-right':
+        join(above(15), 'LR', 'FR');
+        break;
+      case 'hat-r':
+        join(pt(skF.pose, -4, 10, skF.shR.z + 3), 'LR', 'FR');
+        break;
+      case 'alarde': // leader's right hand (her left) lifted over his own head
+        join(pt(skL.pose, 0, 4, skL.headZ + 13), 'LR', 'FL');
+        break;
+      case 'raise-own': // joined left/right hand held over the leader's head while he turns under it
+        join(pt(skL.pose, 2, -3, skL.headZ + 14), 'LL', 'FR');
+        break;
+      case 'two-up-own':
+        join(pt(skL.pose, 2, -5, skL.headZ + 14), 'LL', 'FR');
+        join(pt(skL.pose, 2, 5, skL.headZ + 13), 'LR', 'FL');
+        break;
+      case 'behind': // hand passed low behind the leader's back
+        join(pt(skL.pose, -9, 0, 46), 'LL', 'FR');
+        h.LR = pt(skL.pose, -8, 6, 46);
+        break;
+      case 'wrap': // Siete: her right arm wrapped across her waist, his right hand on her shoulder
+        join(pt(skF.pose, 7, -6, 48), 'LL', 'FR');
+        h.LR = pt(skF.pose, 0, 11, skF.shR.z + 1);
+        break;
+      case 'shadow': // follower in front, hands at her shoulders
+        join(pt(skF.pose, 0, 12, skF.shR.z + 1), 'LR', 'FR');
+        join(pt(skF.pose, 2, -12, 50), 'LL', 'FL');
+        break;
+      case 'front': // leader in front, her hands over his shoulders
+        join(pt(skL.pose, -1, 12.5, skL.shR.z + 2), 'LR', 'FR');
+        join(pt(skL.pose, -1, -12.5, skL.shL.z + 2), 'LL', 'FL');
+        break;
+      case 'arms-out': {
+        const out = (sk, sgn) => pt(sk.pose, 3, sgn * 26, sk.shL.z + 1);
+        h.LL = out(skL, -1); h.LR = out(skL, 1); h.FL = out(skF, -1); h.FR = out(skF, 1);
+        break;
+      }
+      case 'clap-high':
+      case 'clap-mid':
+      case 'clap-low': {
+        const clapAt = (sk) => {
+          const z = mode === 'clap-high' ? sk.headZ + 12 : mode === 'clap-mid' ? sk.pelvis.z + 6 : Math.max(9, sk.pelvis.z - 16);
+          return pt(sk.pose, mode === 'clap-high' ? 6 : 13, 0, z);
+        };
+        h.LL = clapAt(skL); h.LR = h.LL; h.FL = clapAt(skF); h.FR = h.FL;
+        h.joins.push(h.LL, h.FL);
         break;
       }
       default:
@@ -1503,6 +1807,7 @@ window.SalsaApp = window.SalsaApp || {};
     mount: wireCanvasInteractions,
     resolvePattern,
     // Exposed for tests / tooling
-    _internals: { buildScene, drawScene, getPattern, PATTERN_DEFS, cam, buildSkeleton, handsFor }
+    blocks: BLOCKS,
+    _internals: { buildScene, drawScene, patternFromAnim, cam, buildSkeleton, handsFor }
   };
 })();

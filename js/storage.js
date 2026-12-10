@@ -53,6 +53,9 @@ window.SalsaApp = window.SalsaApp || {};
           counts: Number(f.counts) || Math.max(1, steps.length) * 8,
           aliases: Array.isArray(f.aliases) ? f.aliases.filter((a) => typeof a === 'string') : [],
           buildsOn: Array.isArray(f.buildsOn) ? f.buildsOn.filter((b) => typeof b === 'string') : [],
+          anim: Array.isArray(f.anim) ? f.anim.filter((b) => typeof b === 'string') : undefined,
+          sources: undefined,
+          variants: undefined,
           steps
         };
       });
@@ -150,6 +153,12 @@ window.SalsaApp = window.SalsaApp || {};
       '-' +
       (fig.name || 'figure').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 20);
 
+    // Built from half-bar blocks: the same chain drives the 3D animation and the step text.
+    const anim = (Array.isArray(fig.anim) ? fig.anim : []).filter((b) => typeof b === 'string');
+    if (anim.length < 2) anim.splice(0, anim.length, 'guapea-123', 'guapea-567');
+    if (anim.length % 2) anim.push('stay');
+    const steps = window.SalsaApp.stepsFromAnim(anim);
+
     const newFig = {
       id: slug,
       name: fig.name.trim(),
@@ -158,23 +167,11 @@ window.SalsaApp = window.SalsaApp || {};
       level: Number(fig.level) || 2,
       category: fig.category || 'turns',
       handHold: fig.handHold || 'open',
-      counts: 8,
+      counts: steps.length * 8,
       buildsOn: [],
       summary: (fig.summary || '').trim() || 'Custom figure added from class.',
-      steps: [
-        {
-          c123: {
-            cue: (fig.c123Cue || 'Counts 1-2-3').trim(),
-            leader: (fig.c123Leader || '1-2-3: Leader step').trim(),
-            follower: (fig.c123Follower || '1-2-3: Follower step').trim()
-          },
-          c567: {
-            cue: (fig.c567Cue || 'Counts 5-6-7').trim(),
-            leader: (fig.c567Leader || '5-6-7: Leader step').trim(),
-            follower: (fig.c567Follower || '5-6-7: Follower step').trim()
-          }
-        }
-      ],
+      anim,
+      steps,
       tip: (fig.tip || '').trim(),
       isCustom: true
     };

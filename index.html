@@ -23,7 +23,8 @@
         </div>
       </div>
       <div class="header-actions">
-        <div id="statsBadge" class="stats-badge">0 / 66</div>
+        <a class="coffee-link" href="https://buymeacoffee.com/mandula" target="_blank" rel="noopener noreferrer" title="Buy me a coffee"><img src="assets/bmc-button.png" alt="Buy me a coffee" width="128" height="36" /></a>
+        <div id="statsBadge" class="stats-badge">0 / 0</div>
         <button id="btnAddFigure" class="icon-btn primary-soft" title="Add custom figure" aria-label="Add custom figure">+ New</button>
         <button id="btnBackup" class="icon-btn" title="Backup &amp; Settings" aria-label="Backup and Settings">⚙</button>
       </div>
@@ -118,7 +119,6 @@
           <input id="dockBpmSlider" type="range" min="100" max="210" step="1" value="155" aria-label="Tempo BPM" />
           <span id="dockBpmLabel" class="bpm-label">155 BPM</span>
         </div>
-        <a class="coffee-link" href="https://buymeacoffee.com/mandula" target="_blank" rel="noopener noreferrer" title="Buy me a coffee"><img src="assets/bmc-button.png" alt="Buy me a coffee" width="93" height="26" /></a>
       </div>
     </div>
   </footer>
@@ -242,20 +242,13 @@
           <textarea id="newFigSummary" rows="2" placeholder="What happens in this figure?"></textarea>
         </div>
         <div class="form-group">
-          <label class="field-label" for="newFig123L">Counts 1-2-3 (Leader)</label>
-          <input id="newFig123L" type="text" placeholder="e.g. 1: Left forward · 2: Turn · 3: Open" />
-        </div>
-        <div class="form-group">
-          <label class="field-label" for="newFig123F">Counts 1-2-3 (Follower)</label>
-          <input id="newFig123F" type="text" placeholder="e.g. 1: Right forward · 2: Pivot · 3: Land" />
-        </div>
-        <div class="form-group">
-          <label class="field-label" for="newFig567L">Counts 5-6-7 (Leader)</label>
-          <input id="newFig567L" type="text" placeholder="e.g. 5-6-7: Dile Que No" />
-        </div>
-        <div class="form-group">
-          <label class="field-label" for="newFig567F">Counts 5-6-7 (Follower)</label>
-          <input id="newFig567F" type="text" placeholder="e.g. 5-6-7: Walk across into Guapea" />
+          <label class="field-label">Animation &amp; steps — pick what happens on each half of the 8-count</label>
+          <div id="newFigBars" class="bar-builder"></div>
+          <div class="bar-builder-actions">
+            <button type="button" id="btnAddBar" class="btn secondary">+ Add 8-count</button>
+            <button type="button" id="btnRemoveBar" class="btn secondary">− Remove last</button>
+          </div>
+          <p class="video-hint">The 3D animation and the step text are built from these blocks. You can refine the wording later in "My Notes".</p>
         </div>
         <div class="form-group">
           <label class="field-label" for="newFigVideo">Video Link (optional)</label>
@@ -293,6 +286,7 @@
     </div>
   </div>
 
+  <script src="data/blocks.js" defer></script>
   <script src="data/figures.js" defer></script>
   <script src="js/audio.js" defer></script>
   <script src="js/storage.js" defer></script>

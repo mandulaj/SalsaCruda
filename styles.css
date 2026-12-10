@@ -1803,18 +1803,103 @@ details.fold[open] > summary {
 
 /* ==================== HEADER: SUPPORT LINK ==================== */
 .coffee-link {
+  order: 99;
   flex: 0 0 auto;
   display: block;
   line-height: 0;
-  border-radius: 6px;
-  opacity: 0.92;
+  border-radius: 8px;
+  opacity: 0.95;
 }
 
 .coffee-link img {
   display: block;
-  border-radius: 6px;
+  border-radius: 8px;
 }
 
 .coffee-link:hover {
   opacity: 1;
+}
+
+/* Narrow screens: badge gets its own line at the very top right, above the title row */
+@media (max-width: 620px) {
+  .coffee-link {
+    position: absolute;
+    top: 6px;
+    right: 12px;
+  }
+
+  .app-header {
+    position: relative;
+    padding-top: 48px;
+  }
+}
+
+/* ==================== DETAIL: VARIANT CHIPS ==================== */
+.variant-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.variant-chip {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-dim);
+  font-weight: 600;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.variant-chip.active {
+  background: #f4b942;
+  border-color: #f4b942;
+  color: #151215;
+}
+
+/* ==================== NEW FIGURE: BLOCK BUILDER ==================== */
+.bar-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bar-builder-row {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.bar-builder-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bar-builder-row label {
+  min-width: 0;
+}
+
+.bar-builder-row select {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+
+.bar-builder-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.bar-builder-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
 }

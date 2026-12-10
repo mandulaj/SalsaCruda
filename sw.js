@@ -1,9 +1,10 @@
-const CACHE_NAME = 'salsacruda-v8';
+const CACHE_NAME = 'salsacruda-v9';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './manifest.json',
+  './data/blocks.js',
   './data/figures.js',
   './js/audio.js',
   './js/storage.js',
