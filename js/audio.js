@@ -28,6 +28,7 @@ window.SalsaApp = window.SalsaApp || {};
 
       this.isPlaying = false;
       this.bpm = 155;
+      this.speed = 1;          // slow-motion factor (1, 0.5, 0.25): scales tempo, keeps sync
       this.claveType = '2-3';
       this.instruments = {
         clave: true,
@@ -83,6 +84,11 @@ window.SalsaApp = window.SalsaApp || {};
           console.error('Audio listener error:', err);
         }
       });
+    }
+
+    setSpeed(speed) {
+      this.speed = [1, 0.5, 0.25].includes(speed) ? speed : 1;
+      this._emit({ type: 'state', isPlaying: this.isPlaying, bpm: this.bpm });
     }
 
     setBpm(bpm) {
@@ -167,9 +173,13 @@ window.SalsaApp = window.SalsaApp || {};
 
     _scheduler() {
       const lookahead = 0.12;
+      // After a throttled timer (background tab) skip ahead instead of firing every missed note at once.
+      if (this.nextNoteTime < this.ctx.currentTime - 0.1) {
+        this.nextNoteTime = this.ctx.currentTime + 0.05;
+      }
       while (this.nextNoteTime < this.ctx.currentTime + lookahead) {
         this._scheduleStep(this.stepIndex, this.phraseIndex, this.nextNoteTime);
-        const eighthDuration = (60.0 / this.bpm) / 2.0;
+        const eighthDuration = (60.0 / (this.bpm * this.speed)) / 2.0;
         this.nextNoteTime += eighthDuration;
         this.stepIndex = (this.stepIndex + 1) % 16;
         if (this.stepIndex === 0) {

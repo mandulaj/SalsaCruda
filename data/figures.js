@@ -814,7 +814,7 @@ window.SalsaApp.FIGURES = [
     handHold: 'two-hands',
     counts: 16,
     buildsOn: ['enchufla', 'sombrero'],
-    summary: 'The most famous Cuban Salsa figure: hammerlock entry, leader ducks under his own arm, unwinds follower, and finishes with Dile Que No.',
+    summary: 'The most famous Cuban Salsa figure: two-hand right turn into a hammerlock, unwind back out, Enchufla (leader’s right hand passes over his own head), then Dile Que No.',
     steps: [
       {
         c123: {
@@ -823,9 +823,9 @@ window.SalsaApp.FIGURES = [
           follower: '1: Right forward · 2: Turn clockwise into hammerlock · 3: Right lands facing leader'
         },
         c567: {
-          cue: 'Leader ducks under left arm',
-          leader: '5: Right forward, duck under own left arm · 6: Left turns CCW · 7: Right faces follower',
-          follower: '5: Left steps in place/across · 6: Right stays connected · 7: Left settles'
+          cue: 'Unwind the hammerlock',
+          leader: '5: Right back, raise left hand again · 6: Left in place, turn follower back to her left · 7: Right closes, both hands still held',
+          follower: '5: Left forward · 6: Right turns left (counter-clockwise) out of the hammerlock · 7: Left steps back facing leader'
         }
       },
       {
@@ -880,7 +880,7 @@ window.SalsaApp.FIGURES = [
     handHold: 'closed',
     counts: 8,
     buildsOn: ['dile-que-no'],
-    summary: 'A Dile Que No with an added clockwise inside turn for the follower on 5-6-7, creating a swooping curve.',
+    summary: 'A Dile Que No with an added inside (left / counter-clockwise) turn for the follower under the leader’s left arm on 5-6-7.',
     steps: [
       {
         c123: {
@@ -889,9 +889,9 @@ window.SalsaApp.FIGURES = [
           follower: '1: Right back · 2: Left in place · 3: Right forward'
         },
         c567: {
-          cue: 'Inside clockwise turn across',
+          cue: 'Inside left turn across',
           leader: '5: Right steps forward, cues turn with right hand · 6: Left pivots CCW · 7: Right catches in Guapea',
-          follower: '5: Left forward across · 6: Right turns clockwise · 7: Left steps back facing leader'
+          follower: '5: Left forward across · 6: Right spins left (counter-clockwise) under the arm · 7: Left steps back facing leader'
         }
       }
     ],
@@ -1597,8 +1597,8 @@ window.SalsaApp.FIGURES = [
         },
         c567: {
           cue: 'Coca-Cola inside turn',
-          leader: '5: Right cues clockwise turn · 6: Left pivots CCW · 7: Right catches in Guapea',
-          follower: '5: Left across · 6: Right turns clockwise · 7: Left back into Guapea'
+          leader: '5: Right cues left turn (raise left hand) · 6: Left pivots CCW · 7: Right catches in Guapea',
+          follower: '5: Left across · 6: Right spins left (counter-clockwise) · 7: Left back into Guapea'
         }
       }
     ],

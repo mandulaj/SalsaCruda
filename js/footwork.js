@@ -1,7 +1,20 @@
-// Stage 2: Interactive 3D & Top-Down Animated Dancer Visualizer (Canvas + 3D Projection)
-// Renders Leader (coral) and Follower (teal) with full 3D articulated feet, legs, hips, torso,
-// head (with front/back orientation), spin-trail arcs, and high-visibility 3D overhead arm arches.
-// Supports drag-to-rotate (360° orbit), vertical tilt, quick rotate buttons, and 3D / Top-Down toggle.
+// Stage 2: Interactive 3D & Top-Down Animated Dancer Visualizer (Canvas + 3D projection)
+//
+// Motion model
+// ------------
+// * Every pattern is a list of keyframes on the step beats (1-2-3, 5-6-7) of each 8-count bar.
+// * The playhead is continuous (fractional beats) and locked to the audio clock, so the dancers
+//   glide through the keyframes on a spline instead of snapping from beat to beat.
+// * Feet are planted in the world and swing to the next plant, legs/arms are solved with 2-bone IK,
+//   hips shift over the supporting foot, and hand holds cross-fade between arm modes.
+//
+// Coordinate convention (top-down, y grows toward the viewer)
+// -----------------------------------------------------------
+// * Local couple frame: the centre of the Rueda circle is toward -y, and +x is the
+//   counter-clockwise direction of travel around the circle (the way leaders move on "Dame").
+// * Angles are in degrees, 0 = facing +x, positive = clockwise (a right turn), negative = a left turn.
+// * Closed position: leader on the -x side facing +x (centre on his left), follower on his right.
+// * Open / Guapea position: leader on the +x side facing -x, follower on the -x side.
 window.SalsaApp = window.SalsaApp || {};
 
 (function () {
@@ -9,313 +22,470 @@ window.SalsaApp = window.SalsaApp || {};
     'closed': 'Closed embrace — L right hand on F back, L-left ↔ F-right',
     'open': 'Open Guapea — L-left ↔ F-right at waist height',
     'two-hands': 'Two-hand hold — both hands connected',
-    'raise-left': '↑ OVERHEAD TURN — L-left & F-right arch HIGH above head!',
-    'hat-drape': '↑ SOMBRERO HAT — Both arms lift overhead & drape over shoulders!',
-    'free-spin': '↻ FREE SPIN — Hands release, solo turn with styling!',
-    'hammerlock': '🔒 HAMMERLOCK — F right arm tucks behind back, L-left lifts high',
-    'duck-under': '↓ DUCK UNDER — Leader dips head under raised left arm!',
-    'center-up': '↑ AL MEDIO — Both dancers reach arms high to center'
+    'crossed': 'Crossed hold — right-to-right on top, left-to-left below',
+    'raise-left': '↑ Overhead turn — L-left & F-right arch above her head',
+    'two-up': '↑ Both joined hands lift over the follower’s head',
+    'sombrero': 'Sombrero — arms drape behind her neck and his neck',
+    'hammer-up': '↑ Hammerlock entry — L-left lifts, L-right stays low',
+    'hammerlock': 'Hammerlock — F left arm folded behind her back',
+    'free': 'Hands released',
+    'center-up': '↑ Al Medio — everyone reaches up toward the centre'
   };
 
-  function makeBeatFrames(b1, b2, b3, b5, b6, b7, defaultArm = 'open') {
-    const withArm = (b) => ({ ...b, arm: b.arm || defaultArm });
-    const f1 = withArm(b1);
-    const f2 = withArm(b2);
-    const f3 = withArm(b3);
-    const f5 = withArm(b5);
-    const f6 = withArm(b6);
-    const f7 = withArm(b7);
+  const GOLD = '#f4b942';
+  const DEG = Math.PI / 180;
+
+  // ==================== MATH HELPERS ====================
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+  const smooth = (v) => { const s = clamp01(v); return s * s * (3 - 2 * s); };
+  const mod = (a, n) => ((a % n) + n) % n;
+  const wrap180 = (d) => mod(d + 180, 360) - 180;
+
+  // Unwrap `a` so it is continuous with `prev`; `turn` forces the direction of rotation.
+  function unwrapAngle(a, prev, turn) {
+    let d = wrap180(a - prev);
+    if (turn === 'cw' && d <= 0) d += 360;
+    if (turn === 'ccw' && d >= 0) d -= 360;
+    return prev + d;
+  }
+
+  const v3 = (x, y, z) => ({ x, y, z });
+  const vAdd = (a, b) => v3(a.x + b.x, a.y + b.y, a.z + b.z);
+  const vSub = (a, b) => v3(a.x - b.x, a.y - b.y, a.z - b.z);
+  const vMul = (a, s) => v3(a.x * s, a.y * s, a.z * s);
+  const vDot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+  const vLen = (a) => Math.sqrt(vDot(a, a));
+  const vLerp = (a, b, t) => v3(lerp(a.x, b.x, t), lerp(a.y, b.y, t), lerp(a.z, b.z, t));
+
+  // Two-bone IK: joint position between `a` and `b` for bone lengths l1/l2, bending toward `pole`.
+  function solveJoint(a, b, l1, l2, pole) {
+    const d = vSub(b, a);
+    const dist = Math.max(0.001, vLen(d));
+    const dir = vMul(d, 1 / dist);
+    if (dist >= l1 + l2 - 0.2) return vAdd(a, vMul(dir, dist * (l1 / (l1 + l2))));
+    const along = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist);
+    const h = Math.sqrt(Math.max(0, l1 * l1 - along * along));
+    let perp = vSub(pole, vMul(dir, vDot(pole, dir)));
+    const pl = vLen(perp);
+    perp = pl < 0.001 ? v3(0, 0, -1) : vMul(perp, 1 / pl);
+    return vAdd(vAdd(a, vMul(dir, along)), vMul(perp, h));
+  }
+
+  // Point in a dancer's own frame: dx = forward, dy = to the dancer's right, dz = up.
+  function pt(pose, dx, dy, dz) {
+    const r = pose.a * DEG;
+    const c = Math.cos(r);
+    const s = Math.sin(r);
+    return v3(pose.x + dx * c - dy * s, pose.y + dx * s + dy * c, dz);
+  }
+
+  // ==================== PATTERN AUTHORING ====================
+  // Couple keyframe: `phi` = direction from leader to follower, `d` = distance between them.
+  // la / fa = facing of leader / follower (default: facing each other).
+  // ls / fs = forced turn direction ('cw' | 'ccw') while arriving at this key.
+  function K(phi, d, o = {}) {
+    const r = phi * DEG;
+    const ux = Math.cos(r);
+    const uy = Math.sin(r);
+    const b = o.bias === undefined ? 0.5 : o.bias;
+    const cx = o.cx || 0;
+    const cy = o.cy || 0;
     return {
-      1: f1,
-      2: f2,
-      3: f3,
-      4: { l: { ...f3.l, foot: '', spin: '' }, f: { ...f3.f, foot: '', spin: '' }, arm: f3.arm },
-      5: f5,
-      6: f6,
-      7: f7,
-      8: { l: { ...f7.l, foot: '', spin: '' }, f: { ...f7.f, foot: '', spin: '' }, arm: f7.arm }
+      l: { x: cx - ux * d * b, y: cy - uy * d * b, a: o.la === undefined ? phi : o.la, turn: o.ls },
+      f: { x: cx + ux * d * (1 - b), y: cy + uy * d * (1 - b), a: o.fa === undefined ? phi + 180 : o.fa, turn: o.fs },
+      arm: o.arm
+    };
+  }
+  const P = (x, y, a, turn) => ({ x, y, a, turn });
+  // Keyframe distances are authored on a roomy grid; this brings partners within real arm's reach.
+  const POS_SCALE = 0.7;
+  const withArm = (keys, arms) => keys.map((k, i) => ({ ...k, arm: arms[i] }));
+
+  // Follower crosses in front of the leader (on the centre side) and turns left to face him.
+  const DQN_123 = () => [
+    K(-8, 48, { bias: 0.42, arm: 'closed' }),
+    K(-32, 48, { bias: 0.42, arm: 'closed' }),
+    K(-75, 50, { bias: 0.42, la: -95, arm: 'closed' })
+  ];
+  const DQN_567 = () => [
+    K(-102, 56, { bias: 0.42, fa: 143, arm: 'closed' }),
+    K(-150, 66, { fa: 65, arm: 'open' }),
+    K(-180, 84, { arm: 'open' })
+  ];
+  // Follower turns left under the raised arm while the leader passes on the centre side turning right.
+  const ENCHUFLA_123 = () => [
+    K(172, 64, { la: 200, fa: -25, arm: 'raise-left' }),
+    K(115, 40, { la: 262, fa: -95, ls: 'cw', fs: 'ccw', arm: 'raise-left' }),
+    K(20, 72, { ls: 'cw', fs: 'ccw', arm: 'open' })
+  ];
+  const GUAPEA_BAR = () => [
+    K(180, 94, { la: 198, fa: -18, cy: 4, arm: 'open' }),
+    K(180, 90, { la: 188, fa: -8, cy: 2, arm: 'open' }),
+    K(180, 86, { arm: 'open' }),
+    K(180, 62, { arm: 'two-hands' }),
+    K(180, 74, { arm: 'open' }),
+    K(180, 84, { arm: 'open' })
+  ];
+  // Follower walks out in front of the leader with a full right turn, then is collected into DQN.
+  const VACILA_BAR = () => [
+    K(178, 90, { la: 192, fa: -12, arm: 'open' }),
+    K(200, 66, { la: 205, fa: 35, arm: 'open' }),
+    K(240, 54, { la: 240, fa: 215, fs: 'cw', arm: 'free' }),
+    K(268, 46, { la: 262, fa: 88, fs: 'cw', arm: 'closed' }),
+    K(215, 62, { fa: 40, arm: 'open' }),
+    K(180, 84, { arm: 'open' })
+  ];
+  // Incoming leader collects the follower into closed position, then Dile Que No.
+  const DAME_BAR = () => [
+    { l: P(-137, 0, 200), f: P(-46, 4, -18), arm: 'free' },
+    { l: P(-105, -8, 285), f: P(-44, 0, -80), arm: 'free' },
+    K(-12, 46, { cx: -56, arm: 'closed' }),
+    K(-100, 56, { cx: -40, fa: 145, arm: 'closed' }),
+    K(-150, 66, { cx: -14, fa: 65, arm: 'open' }),
+    K(-180, 84, { arm: 'open' })
+  ];
+
+  const PATTERN_DEFS = {
+    'paso-basico': {
+      label: 'Cuban Basic (Closed Embrace)',
+      bars: [[
+        K(0, 53, { la: -10, fa: 190 }), K(0, 49), K(0, 46),
+        K(0, 52, { la: 8, fa: 172 }), K(0, 49), K(0, 46)
+      ]],
+      arm: 'closed'
+    },
+    'guapea': { label: 'Guapea (Open Rueda Basic)', bars: [GUAPEA_BAR()] },
+    'dile-que-no': { label: 'Dile Que No (Closed → Open)', bars: [[...DQN_123(), ...DQN_567()]] },
+    'dile-que-si': {
+      label: 'Dile Que Sí (Open → Closed, Rotating Right)',
+      bars: [[
+        K(180, 94, { la: 195, fa: -15, arm: 'open' }), K(182, 88, { arm: 'open' }), K(192, 52),
+        K(245, 48), K(305, 47), K(360, 46)
+      ]],
+      arm: 'closed'
+    },
+    'enchufla': { label: 'Enchufla (Left Turn & Swap) + Dile Que No', bars: [[...ENCHUFLA_123(), ...DQN_567()]] },
+    'enchufla-doble': {
+      label: 'Enchufla Doble (Turn, Send Back, Turn Again)',
+      bars: [
+        [
+          ...ENCHUFLA_123(),
+          K(22, 54, { arm: 'two-hands' }),
+          K(110, 44, { la: 275, fa: -85, fs: 'cw', arm: 'open' }),
+          K(176, 82, { arm: 'open' })
+        ],
+        [...ENCHUFLA_123(), ...DQN_567()]
+      ]
+    },
+    'dame': { label: 'Dame (Leader Moves to Next Follower)', bars: [DAME_BAR()] },
+    'pelota': { label: 'Guapea with Clap, then Dame', bars: [GUAPEA_BAR(), DAME_BAR()] },
+    'festival-de-pelotas': { label: 'Chained Partner Switches', bars: [DAME_BAR(), DAME_BAR()] },
+    'la-cruz': { label: 'La Cruz (Cross the Circle)', bars: [DAME_BAR(), GUAPEA_BAR()] },
+    'vacilala': { label: 'Vacílala (Free Right Turn)', bars: [VACILA_BAR()] },
+    'vacila-con-ella': {
+      label: 'Vacila con Ella (Both Turn Right)',
+      bars: [VACILA_BAR().map((k, i) => {
+        if (i === 2) return { ...k, l: { ...k.l, a: 300, turn: 'cw' } };
+        if (i === 3) return { ...k, l: { ...k.l, a: 262, turn: 'cw' } };
+        return k;
+      })]
+    },
+    'exhibela': {
+      label: 'Exhíbela (Right Turn Under the Arm)',
+      bars: [withArm(VACILA_BAR(), ['open', 'raise-left', 'raise-left', 'closed', 'open', 'open'])]
+    },
+    'sombrero': {
+      label: 'Sombrero (Crossed-Hand Turn & Hat)',
+      bars: [[
+        K(178, 90, { la: 190, fa: -10, arm: 'crossed' }),
+        K(200, 64, { la: 205, fa: 50, fs: 'cw', arm: 'two-up' }),
+        K(250, 50, { la: 245, fa: 190, fs: 'cw', arm: 'two-up' }),
+        K(345, 36, { la: 275, fa: 272, fs: 'cw', arm: 'sombrero' }),
+        K(262, 52, { la: 255, fa: 160, arm: 'sombrero' }),
+        K(180, 84, { fs: 'ccw', arm: 'open' })
+      ]]
+    },
+    'setenta': {
+      label: 'Setenta (Hammerlock, Unwind, Enchufla)',
+      bars: [
+        [
+          K(178, 88, { la: 190, fa: -10, arm: 'two-hands' }),
+          K(195, 62, { la: 200, fa: 60, fs: 'cw', arm: 'hammer-up' }),
+          K(205, 44, { la: 205, fa: 285, fs: 'cw', arm: 'hammerlock' }),
+          K(195, 50, { la: 200, fa: 200, fs: 'ccw', arm: 'hammer-up' }),
+          K(184, 66, { la: 186, fa: 80, fs: 'ccw', arm: 'two-hands' }),
+          K(180, 84, { arm: 'two-hands' })
+        ],
+        [...ENCHUFLA_123(), ...DQN_567()]
+      ]
+    },
+    'coca-cola': {
+      label: 'Coca-Cola (Dile Que No + Left Turn)',
+      bars: [[
+        ...DQN_123(),
+        K(-102, 56, { bias: 0.42, fa: 143, arm: 'raise-left' }),
+        K(-150, 64, { fa: -70, fs: 'ccw', arm: 'raise-left' }),
+        K(-180, 84, { fs: 'ccw', arm: 'open' })
+      ]]
+    },
+    'cero': {
+      label: 'Cero (Full Rotation to the Right, Closed)',
+      bars: [[K(40, 46), K(100, 46), K(160, 46), K(230, 46), K(300, 46), K(360, 46)]],
+      arm: 'closed'
+    },
+    'cero-al-reves': {
+      label: 'Cero al Revés (Full Rotation to the Left)',
+      bars: [[K(-40, 46), K(-100, 46), K(-160, 46), K(-230, 46), K(-300, 46), K(-360, 46)]],
+      arm: 'closed'
+    },
+    'arriba': {
+      label: 'Arriba (Walk Counter-Clockwise Around the Circle)',
+      bars: [[K(0, 46, { cy: -1 }), K(0, 46, { cy: 1 }), K(0, 46, { cy: -1 }), K(0, 46, { cy: 1 }), K(0, 46, { cy: -1 }), K(0, 46, { cy: 1 })]],
+      arm: 'closed',
+      drift: 20
+    },
+    'al-medio': {
+      label: 'Al Medio (Step to the Centre & Reach Up)',
+      bars: [[
+        K(180, 94, { la: 198, fa: -18, cy: 5, arm: 'open' }),
+        K(180, 90, { la: 195, fa: -15, cy: 2, arm: 'open' }),
+        K(180, 86, { la: 232, fa: -52, arm: 'open' }),
+        K(180, 70, { la: 268, fa: -88, cy: -34, arm: 'center-up' }),
+        K(180, 64, { la: 270, fa: -90, cy: -54, arm: 'center-up' }),
+        K(180, 82, { la: 212, fa: -32, cy: -14, arm: 'open' })
+      ]]
+    }
+  };
+
+  // Figures that should use a specific pattern rather than their first prerequisite.
+  const PATTERN_ALIAS = {
+    'prima': 'dame',
+    'puente': 'pelota',
+    'trenza': 'pelota'
+  };
+
+  const BEAT_T = [0, 1, 2, 4, 5, 6]; // beats 1,2,3,5,6,7 inside an 8-count bar
+  const L_FEET = ['L', 'R', 'L', 'R', 'L', 'R'];
+  const F_FEET = ['R', 'L', 'R', 'L', 'R', 'L'];
+
+  function compilePattern(id, def) {
+    const keys = [];
+    def.bars.forEach((bar, b) => {
+      bar.forEach((k, i) => {
+        keys.push({
+          t: b * 8 + BEAT_T[i],
+          arm: k.arm || def.arm || 'open',
+          l: { x: k.l.x * POS_SCALE, y: k.l.y * POS_SCALE, a: k.l.a, turn: k.l.turn || '', foot: L_FEET[i] },
+          f: { x: k.f.x * POS_SCALE, y: k.f.y * POS_SCALE, a: k.f.a, turn: k.f.turn || '', foot: F_FEET[i] }
+        });
+      });
+    });
+    const n = keys.length;
+    const T = def.bars.length * 8;
+    const first = keys[0];
+    const last = keys[n - 1];
+    const jump = (w) => Math.hypot(last[w].x - first[w].x, last[w].y - first[w].y);
+    const pat = {
+      id, label: def.label, keys, n, T,
+      numBars: def.bars.length,
+      drift: (def.drift || 0) * POS_SCALE,
+      // A pattern that does not end where it starts fades back to its start pose instead of sliding.
+      resetF: jump('f') > 34,
+      resetL: jump('l') > 34,
+      loopDelta: { l: 0, f: 0 },
+      plants: { l: [], f: [] }
+    };
+    ['l', 'f'].forEach((w) => {
+      for (let i = 1; i < n; i++) keys[i][w].a = unwrapAngle(keys[i][w].a, keys[i - 1][w].a, keys[i][w].turn);
+      pat.loopDelta[w] = unwrapAngle(first[w].a, last[w].a, first[w].turn) - first[w].a;
+    });
+    pat.reset = pat.resetF;
+    ['l', 'f'].forEach((w) => { pat.plants[w] = buildPlants(pat, w); });
+    return pat;
+  }
+
+  // Key value with loop wrap-around (idx may be < 0 or >= n).
+  function keyVal(pat, w, idx, cyclic) {
+    if (!cyclic) {
+      const k = pat.keys[Math.max(0, Math.min(pat.n - 1, idx))];
+      return { t: k.t, x: k[w].x, y: k[w].y, a: k[w].a };
+    }
+    const loops = Math.floor(idx / pat.n);
+    const k = pat.keys[mod(idx, pat.n)];
+    return { t: k.t + loops * pat.T, x: k[w].x, y: k[w].y, a: k[w].a + loops * pat.loopDelta[w] };
+  }
+
+  // Monotone cubic tangent: smooth through keys, never overshoots (so rock steps settle cleanly).
+  function tangent(d0, d1) {
+    if (d0 * d1 <= 0) return 0;
+    return (2 * d0 * d1) / (d0 + d1);
+  }
+
+  function hermite(p0, p1, p2, p3, s, get) {
+    const dt = p2.t - p1.t;
+    const dPrev = (get(p1) - get(p0)) / Math.max(0.001, p1.t - p0.t);
+    const dCur = (get(p2) - get(p1)) / dt;
+    const dNext = (get(p3) - get(p2)) / Math.max(0.001, p3.t - p2.t);
+    const m1 = tangent(dPrev, dCur) * dt;
+    const m2 = tangent(dCur, dNext) * dt;
+    const s2 = s * s;
+    const s3 = s2 * s;
+    return (2 * s3 - 3 * s2 + 1) * get(p1) + (s3 - 2 * s2 + s) * m1 + (-2 * s3 + 3 * s2) * get(p2) + (s3 - s2) * m2;
+  }
+
+  function segIndex(pat, t) {
+    let i = pat.n - 1;
+    for (let k = 0; k < pat.n; k++) {
+      if (pat.keys[k].t <= t) i = k;
+      else break;
+    }
+    return i;
+  }
+
+  const RESET_SWAP = 0.45; // beats before the loop point at which a "reset" pattern snaps to its start
+
+  // Local pose of one dancer at pattern time t (0 <= t < T).
+  function sampleWho(pat, w, t, hold) {
+    if (hold && hold.active(t)) {
+      const k = pat.keys[hold.keyIdx][w];
+      return { x: k.x, y: k.y, a: k.a, spin: '' };
+    }
+    const reset = w === 'l' ? pat.resetL && !(hold && hold.wraps) : pat.resetF;
+    const i = segIndex(pat, t);
+    if (reset && i === pat.n - 1) {
+      const k = t > pat.T - RESET_SWAP ? pat.keys[0][w] : pat.keys[pat.n - 1][w];
+      return { x: k.x, y: k.y, a: k.a, spin: '' };
+    }
+    const cyc = !reset;
+    const p0 = keyVal(pat, w, i - 1, cyc);
+    const p1 = keyVal(pat, w, i, cyc);
+    const p2 = keyVal(pat, w, i + 1, cyc);
+    const p3 = keyVal(pat, w, i + 2, cyc);
+    if (p2.t <= p1.t) return { x: p1.x, y: p1.y, a: p1.a, spin: '' };
+    const s = (t - p1.t) / (p2.t - p1.t);
+    const nextKey = pat.keys[mod(i + 1, pat.n)][w];
+    return {
+      x: hermite(p0, p1, p2, p3, s, (p) => p.x),
+      y: hermite(p0, p1, p2, p3, s, (p) => p.y),
+      a: hermite(p0, p1, p2, p3, s, (p) => p.a),
+      spin: s > 0.03 && s < 0.97 ? nextKey.turn : ''
     };
   }
 
-  // Note: angles `a` are continuous/unwrapped in degrees (0 = facing +X right, +90 = CW down, -90 = CCW up, 180 = left)
-  // so multi-beat spins always interpolate smoothly in the exact CW (+) or CCW (-) direction!
-  const PATTERNS = {
-    'paso-basico': {
-      label: 'Cuban Basic (Closed Embrace)',
-      bars: [
-        makeBeatFrames(
-          { l: { x: 112, y: 110, a: 0, foot: 'L' }, f: { x: 208, y: 110, a: 180, foot: 'R' } },
-          { l: { x: 126, y: 110, a: 0, foot: 'R' }, f: { x: 194, y: 110, a: 180, foot: 'L' } },
-          { l: { x: 132, y: 110, a: 0, foot: 'L' }, f: { x: 188, y: 110, a: 180, foot: 'R' } },
-          { l: { x: 112, y: 115, a: 0, foot: 'R' }, f: { x: 208, y: 105, a: 180, foot: 'L' } },
-          { l: { x: 126, y: 112, a: 0, foot: 'L' }, f: { x: 194, y: 108, a: 180, foot: 'R' } },
-          { l: { x: 132, y: 110, a: 0, foot: 'R' }, f: { x: 188, y: 110, a: 180, foot: 'L' } },
-          'closed'
-        )
-      ]
-    },
-
-    'guapea': {
-      label: 'Guapea (Open Rueda Basic)',
-      bars: [
-        makeBeatFrames(
-          { l: { x: 96, y: 126, a: -18, foot: 'L' }, f: { x: 224, y: 126, a: 198, foot: 'R' }, arm: 'open' },
-          { l: { x: 116, y: 116, a: -8, foot: 'R' }, f: { x: 204, y: 116, a: 188, foot: 'L' }, arm: 'open' },
-          { l: { x: 128, y: 110, a: 0, foot: 'L' }, f: { x: 192, y: 110, a: 180, foot: 'R' }, arm: 'open' },
-          { l: { x: 140, y: 106, a: 0, foot: 'R' }, f: { x: 180, y: 106, a: 180, foot: 'L' }, arm: 'two-hands' },
-          { l: { x: 128, y: 110, a: 0, foot: 'L' }, f: { x: 192, y: 110, a: 180, foot: 'R' }, arm: 'open' },
-          { l: { x: 116, y: 114, a: -6, foot: 'R' }, f: { x: 204, y: 114, a: 186, foot: 'L' }, arm: 'open' },
-          'open'
-        )
-      ]
-    },
-
-    'dile-que-no': {
-      label: 'Dile Que No (Cross-Body Arc)',
-      bars: [
-        makeBeatFrames(
-          { l: { x: 108, y: 122, a: -15, foot: 'L' }, f: { x: 204, y: 116, a: 180, foot: 'R' }, arm: 'closed' },
-          { l: { x: 122, y: 132, a: -35, foot: 'R' }, f: { x: 196, y: 112, a: 180, foot: 'L' }, arm: 'closed' },
-          { l: { x: 140, y: 146, a: -70, foot: 'L' }, f: { x: 184, y: 104, a: 170, foot: 'R' }, arm: 'closed' },
-          { l: { x: 168, y: 144, a: -115, foot: 'R', spin: 'ccw' }, f: { x: 152, y: 84, a: 145, foot: 'L', spin: 'ccw' }, arm: 'closed' },
-          { l: { x: 192, y: 128, a: -155, foot: 'L', spin: 'ccw' }, f: { x: 124, y: 92, a: 60, foot: 'R', spin: 'ccw' }, arm: 'open' },
-          { l: { x: 204, y: 112, a: -180, foot: 'R' }, f: { x: 114, y: 112, a: 0, foot: 'L' }, arm: 'open' },
-          'closed'
-        )
-      ]
-    },
-
-    'dile-que-si': {
-      label: 'Dile Que Sí (Close & Rotate CW)',
-      bars: [
-        makeBeatFrames(
-          { l: { x: 102, y: 122, a: -15, foot: 'L' }, f: { x: 218, y: 122, a: 195, foot: 'R' }, arm: 'open' },
-          { l: { x: 120, y: 114, a: -5, foot: 'R' }, f: { x: 200, y: 114, a: 185, foot: 'L' }, arm: 'open' },
-          { l: { x: 136, y: 108, a: 0, foot: 'L' }, f: { x: 182, y: 108, a: 180, foot: 'R' }, arm: 'closed' },
-          { l: { x: 148, y: 96, a: 35, foot: 'R', spin: 'cw' }, f: { x: 176, y: 120, a: 215, foot: 'L', spin: 'cw' }, arm: 'closed' },
-          { l: { x: 162, y: 94, a: 75, foot: 'L', spin: 'cw' }, f: { x: 162, y: 130, a: 255, foot: 'R', spin: 'cw' }, arm: 'closed' },
-          { l: { x: 174, y: 102, a: 110, foot: 'R' }, f: { x: 148, y: 122, a: 290, foot: 'L' }, arm: 'closed' },
-          'closed'
-        )
-      ]
-    },
-
-    'enchufla': {
-      label: 'Enchufla (Overhead Left Turn & Swap)',
-      bars: [
-        makeBeatFrames(
-          { l: { x: 130, y: 126, a: 10, foot: 'L' }, f: { x: 192, y: 100, a: 180, foot: 'R', spin: 'ccw' }, arm: 'raise-left' },
-          { l: { x: 166, y: 134, a: -45, foot: 'R', spin: 'ccw' }, f: { x: 158, y: 84, a: 80, foot: 'L', spin: 'ccw' }, arm: 'raise-left' },
-          { l: { x: 202, y: 116, a: -180, foot: 'L' }, f: { x: 118, y: 108, a: 0, foot: 'R', spin: 'ccw' }, arm: 'raise-left' },
-          { l: { x: 182, y: 134, a: -135, foot: 'R' }, f: { x: 144, y: 92, a: 25, foot: 'L' }, arm: 'closed' },
-          { l: { x: 144, y: 134, a: -65, foot: 'L' }, f: { x: 176, y: 96, a: 115, foot: 'R' }, arm: 'open' },
-          { l: { x: 118, y: 112, a: 0, foot: 'R' }, f: { x: 202, y: 112, a: 180, foot: 'L' }, arm: 'open' },
-          'open'
-        )
-      ]
-    },
-
-    'enchufla-doble': {
-      label: 'Enchufla Doble (Two Overhead Turns)',
-      bars: [
-        makeBeatFrames(
-          { l: { x: 132, y: 124, a: 10, foot: 'L' }, f: { x: 190, y: 102, a: 180, foot: 'R', spin: 'ccw' }, arm: 'raise-left' },
-          { l: { x: 166, y: 132, a: -45, foot: 'R' }, f: { x: 158, y: 84, a: 80, foot: 'L', spin: 'ccw' }, arm: 'raise-left' },
-          { l: { x: 202, y: 114, a: -180, foot: 'L' }, f: { x: 118, y: 110, a: 0, foot: 'R' }, arm: 'open' },
-          { l: { x: 186, y: 112, a: -180, foot: 'R' }, f: { x: 134, y: 112, a: 0, foot: 'L' }, arm: 'two-hands' },
-          { l: { x: 200, y: 114, a: -180, foot: 'L' }, f: { x: 120, y: 110, a: 0, foot: 'R' }, arm: 'open' },
-          { l: { x: 208, y: 118, a: -180, foot: 'R' }, f: { x: 112, y: 108, a: 0, foot: 'L' }, arm: 'open' }
-        ),
-        makeBeatFrames(
-          { l: { x: 188, y: 126, a: -170, foot: 'L' }, f: { x: 132, y: 100, a: 0, foot: 'R', spin: 'ccw' }, arm: 'raise-left' },
-          { l: { x: 154, y: 132, a: -95, foot: 'R' }, f: { x: 164, y: 84, a: -100, foot: 'L', spin: 'ccw' }, arm: 'raise-left' },
-          { l: { x: 118, y: 114, a: 0, foot: 'L' }, f: { x: 202, y: 110, a: -180, foot: 'R' }, arm: 'open' },
-          { l: { x: 142, y: 132, a: -35, foot: 'R' }, f: { x: 178, y: 92, a: -160, foot: 'L' }, arm: 'closed' },
-          { l: { x: 176, y: 130, a: -120, foot: 'L' }, f: { x: 144, y: 96, a: -70, foot: 'R' }, arm: 'open' },
-          { l: { x: 202, y: 112, a: -180, foot: 'R' }, f: { x: 118, y: 112, a: 0, foot: 'L' }, arm: 'open' }
-        )
-      ]
-    },
-
-    'dame': {
-      label: 'Dame (Release & Partner Switch)',
-      bars: [
-        makeBeatFrames(
-          { l: { x: 104, y: 122, a: -15, foot: 'L' }, f: { x: 214, y: 122, a: 195, foot: 'R' }, arm: 'free-spin' },
-          { l: { x: 130, y: 148, a: 20, foot: 'R' }, f: { x: 206, y: 114, a: 185, foot: 'L' }, arm: 'free-spin' },
-          { l: { x: 168, y: 156, a: -55, foot: 'L' }, f: { x: 194, y: 108, a: 175, foot: 'R' }, arm: 'closed' },
-          { l: { x: 188, y: 140, a: -115, foot: 'R' }, f: { x: 164, y: 90, a: 140, foot: 'L' }, arm: 'closed' },
-          { l: { x: 202, y: 122, a: -160, foot: 'L' }, f: { x: 134, y: 96, a: 60, foot: 'R' }, arm: 'open' },
-          { l: { x: 208, y: 110, a: -180, foot: 'R' }, f: { x: 118, y: 110, a: 0, foot: 'L' }, arm: 'open' }
-        )
-      ]
-    },
-
-    'vacilala': {
-      label: 'Vacílala (Free 360° Clockwise Spin)',
-      bars: [
-        makeBeatFrames(
-          { l: { x: 118, y: 116, a: 0, foot: 'L' }, f: { x: 206, y: 116, a: 180, foot: 'R' }, arm: 'open' },
-          { l: { x: 132, y: 126, a: -20, foot: 'R' }, f: { x: 186, y: 104, a: 270, foot: 'L', spin: 'cw' }, arm: 'free-spin' },
-          { l: { x: 148, y: 136, a: -55, foot: 'L' }, f: { x: 160, y: 88, a: 390, foot: 'R', spin: 'cw' }, arm: 'free-spin' },
-          { l: { x: 170, y: 134, a: -110, foot: 'R' }, f: { x: 136, y: 90, a: 500, foot: 'L', spin: 'cw' }, arm: 'closed' },
-          { l: { x: 192, y: 122, a: -155, foot: 'L' }, f: { x: 120, y: 102, a: 530, foot: 'R' }, arm: 'open' },
-          { l: { x: 204, y: 112, a: -180, foot: 'R' }, f: { x: 116, y: 112, a: 360, foot: 'L' }, arm: 'open' }
-        )
-      ]
-    },
-
-    'vacila-con-ella': {
-      label: 'Vacila con Ella (Both Free Spin 360° CW)',
-      bars: [
-        makeBeatFrames(
-          { l: { x: 118, y: 116, a: 0, foot: 'L' }, f: { x: 206, y: 116, a: 180, foot: 'R' }, arm: 'open' },
-          { l: { x: 134, y: 128, a: 120, foot: 'R', spin: 'cw' }, f: { x: 186, y: 104, a: 290, foot: 'L', spin: 'cw' }, arm: 'free-spin' },
-          { l: { x: 154, y: 136, a: 240, foot: 'L', spin: 'cw' }, f: { x: 160, y: 88, a: 410, foot: 'R', spin: 'cw' }, arm: 'free-spin' },
-          { l: { x: 176, y: 132, a: 360, foot: 'R', spin: 'cw' }, f: { x: 136, y: 90, a: 520, foot: 'L', spin: 'cw' }, arm: 'closed' },
-          { l: { x: 194, y: 120, a: 480, foot: 'L' }, f: { x: 120, y: 102, a: 540, foot: 'R' }, arm: 'open' },
-          { l: { x: 204, y: 112, a: 540, foot: 'R' }, f: { x: 116, y: 112, a: 360, foot: 'L' }, arm: 'open' }
-        )
-      ]
-    },
-
-    'exhibela': {
-      label: 'Exhíbela (Overhead Right Turn)',
-      bars: [
-        makeBeatFrames(
-          { l: { x: 114, y: 120, a: -10, foot: 'L' }, f: { x: 206, y: 114, a: 180, foot: 'R' }, arm: 'raise-left' },
-          { l: { x: 132, y: 128, a: -25, foot: 'R' }, f: { x: 186, y: 102, a: 280, foot: 'L', spin: 'cw' }, arm: 'raise-left' },
-          { l: { x: 148, y: 136, a: -55, foot: 'L' }, f: { x: 160, y: 88, a: 400, foot: 'R', spin: 'cw' }, arm: 'raise-left' },
-          { l: { x: 170, y: 134, a: -110, foot: 'R' }, f: { x: 136, y: 92, a: 510, foot: 'L', spin: 'cw' }, arm: 'closed' },
-          { l: { x: 192, y: 122, a: -155, foot: 'L' }, f: { x: 120, y: 104, a: 535, foot: 'R' }, arm: 'open' },
-          { l: { x: 204, y: 112, a: -180, foot: 'R' }, f: { x: 116, y: 112, a: 360, foot: 'L' }, arm: 'open' }
-        )
-      ]
-    },
-
-    'sombrero': {
-      label: 'Sombrero (Two-Hand Turn & Overhead Hat)',
-      bars: [
-        makeBeatFrames(
-          { l: { x: 124, y: 118, a: 0, foot: 'L' }, f: { x: 198, y: 110, a: 180, foot: 'R' }, arm: 'two-hands' },
-          { l: { x: 138, y: 126, a: -25, foot: 'R' }, f: { x: 178, y: 100, a: 290, foot: 'L', spin: 'cw' }, arm: 'hat-drape' },
-          { l: { x: 152, y: 134, a: -60, foot: 'L' }, f: { x: 158, y: 92, a: 410, foot: 'R', spin: 'cw' }, arm: 'hat-drape' },
-          { l: { x: 174, y: 132, a: -115, foot: 'R', spin: 'ccw' }, f: { x: 136, y: 94, a: 510, foot: 'L' }, arm: 'hat-drape' },
-          { l: { x: 194, y: 120, a: -155, foot: 'L' }, f: { x: 120, y: 104, a: 535, foot: 'R' }, arm: 'open' },
-          { l: { x: 204, y: 112, a: -180, foot: 'R' }, f: { x: 116, y: 112, a: 360, foot: 'L' }, arm: 'open' }
-        )
-      ]
-    },
-
-    'setenta': {
-      label: 'Setenta (16-Count Hammerlock & Duck-Under)',
-      bars: [
-        makeBeatFrames(
-          { l: { x: 122, y: 116, a: 0, foot: 'L' }, f: { x: 198, y: 110, a: 180, foot: 'R' }, arm: 'two-hands' },
-          { l: { x: 136, y: 124, a: -15, foot: 'R' }, f: { x: 178, y: 102, a: 300, foot: 'L', spin: 'cw' }, arm: 'hammerlock' },
-          { l: { x: 146, y: 126, a: -25, foot: 'L' }, f: { x: 172, y: 98, a: 540, foot: 'R', spin: 'cw' }, arm: 'hammerlock' },
-          { l: { x: 162, y: 134, a: -95, foot: 'R', spin: 'ccw' }, f: { x: 164, y: 92, a: 510, foot: 'L' }, arm: 'duck-under' },
-          { l: { x: 184, y: 126, a: -150, foot: 'L', spin: 'ccw' }, f: { x: 146, y: 94, a: 430, foot: 'R' }, arm: 'duck-under' },
-          { l: { x: 198, y: 114, a: -180, foot: 'R' }, f: { x: 128, y: 106, a: 360, foot: 'L' }, arm: 'two-hands' }
-        ),
-        makeBeatFrames(
-          { l: { x: 184, y: 126, a: -175, foot: 'L' }, f: { x: 140, y: 100, a: 360, foot: 'R', spin: 'ccw' }, arm: 'raise-left' },
-          { l: { x: 156, y: 132, a: -100, foot: 'R' }, f: { x: 162, y: 84, a: 250, foot: 'L', spin: 'ccw' }, arm: 'raise-left' },
-          { l: { x: 124, y: 116, a: 0, foot: 'L' }, f: { x: 196, y: 108, a: 180, foot: 'R' }, arm: 'open' },
-          { l: { x: 148, y: 134, a: -45, foot: 'R' }, f: { x: 174, y: 92, a: 155, foot: 'L' }, arm: 'closed' },
-          { l: { x: 180, y: 130, a: -125, foot: 'L' }, f: { x: 142, y: 96, a: 65, foot: 'R' }, arm: 'open' },
-          { l: { x: 204, y: 112, a: -180, foot: 'R' }, f: { x: 118, y: 112, a: 0, foot: 'L' }, arm: 'open' }
-        )
-      ]
-    },
-
-    'coca-cola': {
-      label: 'Coca-Cola (DQN + Inside Turn)',
-      bars: [
-        makeBeatFrames(
-          { l: { x: 108, y: 122, a: -15, foot: 'L' }, f: { x: 204, y: 114, a: 180, foot: 'R' }, arm: 'closed' },
-          { l: { x: 122, y: 132, a: -35, foot: 'R' }, f: { x: 194, y: 110, a: 180, foot: 'L' }, arm: 'closed' },
-          { l: { x: 140, y: 144, a: -70, foot: 'L' }, f: { x: 180, y: 104, a: 180, foot: 'R' }, arm: 'closed' },
-          { l: { x: 168, y: 142, a: -115, foot: 'R' }, f: { x: 154, y: 86, a: 280, foot: 'L', spin: 'cw' }, arm: 'raise-left' },
-          { l: { x: 192, y: 126, a: -155, foot: 'L' }, f: { x: 128, y: 94, a: 410, foot: 'R', spin: 'cw' }, arm: 'raise-left' },
-          { l: { x: 204, y: 112, a: -180, foot: 'R' }, f: { x: 116, y: 112, a: 360, foot: 'L' }, arm: 'open' }
-        )
-      ]
-    },
-
-    'cero': {
-      label: 'Cero (360° Clockwise in Closed Hold)',
-      bars: [
-        makeBeatFrames(
-          { l: { x: 136, y: 104, a: 30, foot: 'L', spin: 'cw' }, f: { x: 184, y: 116, a: 210, foot: 'R', spin: 'cw' } },
-          { l: { x: 152, y: 92, a: 90, foot: 'R', spin: 'cw' }, f: { x: 168, y: 128, a: 270, foot: 'L', spin: 'cw' } },
-          { l: { x: 174, y: 96, a: 155, foot: 'L', spin: 'cw' }, f: { x: 146, y: 124, a: 335, foot: 'R', spin: 'cw' } },
-          { l: { x: 184, y: 118, a: 220, foot: 'R', spin: 'cw' }, f: { x: 136, y: 102, a: 400, foot: 'L', spin: 'cw' } },
-          { l: { x: 164, y: 132, a: 295, foot: 'L', spin: 'cw' }, f: { x: 156, y: 88, a: 475, foot: 'R', spin: 'cw' } },
-          { l: { x: 136, y: 112, a: 360, foot: 'R' }, f: { x: 184, y: 112, a: 540, foot: 'L' } },
-          'closed'
-        )
-      ]
-    },
-
-    'cero-al-reves': {
-      label: 'Cero al Revés (360° Counter-Clockwise)',
-      bars: [
-        makeBeatFrames(
-          { l: { x: 136, y: 118, a: -35, foot: 'L', spin: 'ccw' }, f: { x: 184, y: 102, a: 145, foot: 'R', spin: 'ccw' } },
-          { l: { x: 154, y: 130, a: -95, foot: 'R', spin: 'ccw' }, f: { x: 166, y: 90, a: 85, foot: 'L', spin: 'ccw' } },
-          { l: { x: 176, y: 124, a: -155, foot: 'L', spin: 'ccw' }, f: { x: 144, y: 96, a: 25, foot: 'R', spin: 'ccw' } },
-          { l: { x: 182, y: 102, a: -220, foot: 'R', spin: 'ccw' }, f: { x: 138, y: 118, a: -40, foot: 'L', spin: 'ccw' } },
-          { l: { x: 162, y: 88, a: -295, foot: 'L', spin: 'ccw' }, f: { x: 158, y: 132, a: -115, foot: 'R', spin: 'ccw' } },
-          { l: { x: 136, y: 110, a: -360, foot: 'R' }, f: { x: 184, y: 110, a: -180, foot: 'L' } },
-          'closed'
-        )
-      ]
-    },
-
-    'arriba': {
-      label: 'Arriba (Travel Along Circle)',
-      bars: [
-        makeBeatFrames(
-          { l: { x: 94, y: 112, a: 0, foot: 'L' }, f: { x: 146, y: 112, a: 180, foot: 'R' } },
-          { l: { x: 114, y: 110, a: 0, foot: 'R' }, f: { x: 166, y: 110, a: 180, foot: 'L' } },
-          { l: { x: 134, y: 112, a: 0, foot: 'L' }, f: { x: 186, y: 112, a: 180, foot: 'R' } },
-          { l: { x: 154, y: 110, a: 0, foot: 'R' }, f: { x: 206, y: 110, a: 180, foot: 'L' } },
-          { l: { x: 174, y: 112, a: 0, foot: 'L' }, f: { x: 226, y: 112, a: 180, foot: 'R' } },
-          { l: { x: 194, y: 110, a: 0, foot: 'R' }, f: { x: 246, y: 110, a: 180, foot: 'L' } },
-          'closed'
-        )
-      ]
-    },
-
-    'al-medio': {
-      label: 'Al Medio (Step to Center & Reach Up)',
-      bars: [
-        makeBeatFrames(
-          { l: { x: 100, y: 140, a: -25, foot: 'L' }, f: { x: 220, y: 140, a: 205, foot: 'R' }, arm: 'open' },
-          { l: { x: 114, y: 128, a: -35, foot: 'R' }, f: { x: 206, y: 128, a: 215, foot: 'L' }, arm: 'open' },
-          { l: { x: 128, y: 112, a: -45, foot: 'L' }, f: { x: 192, y: 112, a: 225, foot: 'R' }, arm: 'center-up' },
-          { l: { x: 144, y: 80, a: -70, foot: 'R' }, f: { x: 176, y: 80, a: 250, foot: 'L' }, arm: 'center-up' },
-          { l: { x: 140, y: 88, a: -60, foot: 'L' }, f: { x: 180, y: 88, a: 240, foot: 'R' }, arm: 'center-up' },
-          { l: { x: 120, y: 124, a: -25, foot: 'R' }, f: { x: 200, y: 124, a: 205, foot: 'L' }, arm: 'open' }
-        )
-      ]
+  // Arm mode cross-fade at time t.
+  function sampleArm(pat, t) {
+    const i = segIndex(pat, t);
+    const a = pat.keys[i].arm;
+    if (pat.reset && i === pat.n - 1) {
+      const m = t > pat.T - RESET_SWAP ? pat.keys[0].arm : a;
+      return { a: m, b: m, w: 0 };
     }
-  };
+    const next = pat.keys[mod(i + 1, pat.n)];
+    const t1 = i === pat.n - 1 ? pat.T + pat.keys[0].t : next.t;
+    const dt = t1 - pat.keys[i].t;
+    const s = (t - pat.keys[i].t) / dt;
+    return { a, b: next.arm, w: dt > 1.5 ? smooth((s - 0.35) / 0.65) : smooth(s) };
+  }
+
+  // ---- Footwork: where each foot is planted on each step ----
+  function buildPlants(pat, w) {
+    const cyc = !(w === 'l' ? pat.resetL : pat.resetF);
+    const out = [];
+    const loops = cyc ? [-1, 0, 1] : [0];
+    loops.forEach((lp) => {
+      for (let i = 0; i < pat.n; i++) {
+        const idx = lp * pat.n + i;
+        const k = keyVal(pat, w, idx, cyc);
+        const prev = keyVal(pat, w, idx - 1, cyc);
+        const kx = k.x + pat.drift * k.t;
+        const ky = k.y;
+        let mx = (kx - (prev.x + pat.drift * prev.t)) * 0.45;
+        let my = (ky - prev.y) * 0.45;
+        const ml = Math.hypot(mx, my);
+        if (ml > 9) { mx *= 9 / ml; my *= 9 / ml; }
+        if (!cyc && i === 0) { mx = 0; my = 0; }
+        const foot = pat.keys[i][w].foot;
+        const side = foot === 'L' ? -7 : 7;
+        const r = k.a * DEG;
+        out.push({ t: k.t, foot, x: kx + mx - Math.sin(r) * side, y: ky + my + Math.cos(r) * side });
+      }
+    });
+    return out;
+  }
+
+  // Feet (relative to the body frame), weight transfer and step glow at time t.
+  function gait(pat, w, t, body) {
+    const ev = pat.plants[w];
+    const bx = body.x + pat.drift * t;
+    const by = body.y;
+    const r = body.a * DEG;
+    const c = Math.cos(r);
+    const s = Math.sin(r);
+    const res = { hipShift: 0, bob: 0 };
+    let lastEv = null;
+    for (let i = 0; i < ev.length; i++) if (ev[i].t <= t) lastEv = ev[i];
+
+    ['L', 'R'].forEach((foot) => {
+      let p0 = null;
+      let p1 = null;
+      for (let i = 0; i < ev.length; i++) {
+        if (ev[i].foot !== foot) continue;
+        if (ev[i].t <= t) p0 = ev[i];
+        else { p1 = ev[i]; break; }
+      }
+      const side = foot === 'L' ? -7 : 7;
+      let wx;
+      let wy;
+      let lift = 0;
+      if (p0 && p1) {
+        const ts = Math.max(p0.t + 0.12, p1.t - 0.85);
+        const u = clamp01((t - ts) / (p1.t - ts));
+        const e = smooth(u);
+        wx = lerp(p0.x, p1.x, e);
+        wy = lerp(p0.y, p1.y, e);
+        lift = Math.sin(Math.PI * u) * 5.5;
+      } else if (p0 || p1) {
+        wx = (p0 || p1).x;
+        wy = (p0 || p1).y;
+      } else {
+        wx = bx - s * side;
+        wy = by + c * side;
+      }
+      // World -> body frame, then keep the foot within reach of the hip.
+      const ox = wx - bx;
+      const oy = wy - by;
+      let rx = ox * c + oy * s;
+      let ry = -ox * s + oy * c;
+      const hy = side * 0.85;
+      const reach = Math.hypot(rx, ry - hy);
+      if (reach > 14) { rx *= 14 / reach; ry = hy + (ry - hy) * (14 / reach); }
+      const glow = p0 ? clamp01(1 - (t - p0.t) / 0.7) : 0;
+      res[foot] = { x: rx, y: ry, z: lift, glow };
+      res.bob += lift * 0.12;
+    });
+
+    if (lastEv) {
+      const sw = smooth((t - lastEv.t) / 0.4);
+      const wL = lastEv.foot === 'L' ? sw : 1 - sw;
+      res.hipShift = (1 - 2 * wL) * 3;
+    }
+    return res;
+  }
+
+  const compiled = {};
+  function getPattern(id) {
+    if (!compiled[id] && PATTERN_DEFS[id]) compiled[id] = compilePattern(id, PATTERN_DEFS[id]);
+    return compiled[id] || null;
+  }
 
   function resolvePattern(fig) {
-    if (PATTERNS[fig.id]) {
-      return { ...PATTERNS[fig.id], isExact: true };
-    }
+    const exact = getPattern(PATTERN_ALIAS[fig.id] || fig.id);
+    if (exact) return { ...exact, isExact: !PATTERN_ALIAS[fig.id], note: PATTERN_ALIAS[fig.id] ? `Simplified motion: ${exact.label} — arm work not shown.` : '' };
     const builds = fig.buildsOn || [];
     for (const pid of builds) {
-      if (PATTERNS[pid]) {
-        return {
-          ...PATTERNS[pid],
-          isExact: false,
-          note: `Base motion: ${PATTERNS[pid].label} — check video for specific variations.`
-        };
-      }
+      const p = getPattern(pid);
+      if (p) return { ...p, isExact: false, note: `Base motion only: ${p.label} — this figure’s own arm work is not animated yet.` };
     }
     const catMap = {
       'basic': 'paso-basico',
@@ -325,69 +495,386 @@ window.SalsaApp = window.SalsaApp || {};
       'arm-lock': 'sombrero',
       'group-call': 'al-medio'
     };
-    const fallbackKey = catMap[fig.category] || 'guapea';
-    return {
-      ...PATTERNS[fallbackKey],
-      isExact: false,
-      note: `Base motion: ${PATTERNS[fallbackKey].label} — check video for specific arm work.`
-    };
+    const p = getPattern(catMap[fig.category] || 'guapea');
+    return { ...p, isExact: false, note: `Base motion only: ${p.label} — this figure’s own arm work is not animated yet.` };
   }
 
-  // ==================== 3D CAMERA & INTERACTIVE CANVAS ENGINE ====================
+  // ---- Partner changes: when leaders travel, and how far ----
+  // from = time of the key whose pose the leader holds until he leaves (t0); t1 = arrival.
+  function travelConfig(fig, pat) {
+    const T = pat.T;
+    const one = (shift, extra = {}) => [{ from: T - 2, t0: 0, t1: 2, shift, ...extra }];
+    const id = fig ? fig.id : '';
+    if (id === 'tarro') return { windows: [], fake: true };
+    if (pat.id === 'la-cruz') return { windows: one(2, { t1: 2.6, cross: true }) };
+    if (pat.id === 'festival-de-pelotas') {
+      return { windows: [{ from: T - 2, t0: 0, t1: 2, shift: 1 }, { from: 6, t0: 8, t1: 10, shift: 1 }] };
+    }
+    if (pat.id === 'pelota') return { windows: [{ from: 6, t0: 8, t1: 10, shift: 1 }] };
+    if (id === 'enchufla-y-dame' && pat.id === 'enchufla') return { windows: [{ from: 2, t0: 2, t1: 4, shift: 1 }] };
+    if (pat.id === 'dame') return { windows: one(id === 'dame-dos' ? 2 : 1) };
+    return { windows: [] };
+  }
+
+  // Leader "hold" helper: stay on the key pose between `from` and `t0` (may wrap past the loop point).
+  function makeHold(pat, cfg) {
+    const spans = cfg.windows.map((wn) => {
+      let keyIdx = 0;
+      pat.keys.forEach((k, i) => { if (Math.abs(k.t - wn.from) < 0.01) keyIdx = i; });
+      return { from: wn.from, t0: wn.t0, keyIdx, wraps: wn.from > wn.t0 };
+    });
+    if (!spans.length) return null;
+    const hold = {
+      keyIdx: 0,
+      wraps: spans.some((sp) => sp.wraps),
+      active(t) {
+        for (const sp of spans) {
+          const inside = sp.wraps ? t >= sp.from : t >= sp.from && t < sp.t0;
+          if (inside) { hold.keyIdx = sp.keyIdx; return true; }
+        }
+        return false;
+      }
+    };
+    return hold;
+  }
+
+  // ==================== SCENE (who is where at playhead tau) ====================
+  const RUEDA_N = 4;
+  const RUEDA_R = 118;
+  const RUEDA_SCALE = 1;
+  const FLAT_SPACING = 150; // single-couple view: distance to the neighbouring couple along the circle
+
+  const SOLO_COLORS = {
+    l: { main: '#f05a3b', dark: '#8f2f1f', light: '#ff9a84', skin: '#f2c9a5' },
+    f: { main: '#45c4c4', dark: '#1f6e72', light: '#8ee9e6', skin: '#f2c9a5' }
+  };
+  // Rueda: one hue per couple. Leaders are saturated, followers are the pale tint of the same hue,
+  // so after a partner change the mismatch shows exactly who moved where.
+  const RUEDA_COLORS = [
+    { l: { main: '#ff5a45', dark: '#96281b', light: '#ff9c8f', skin: '#f2c9a5' }, f: { main: '#ffb3a8', dark: '#b8665c', light: '#ffe0db', skin: '#f2c9a5' } },
+    { l: { main: '#ffc233', dark: '#9c7208', light: '#ffe08a', skin: '#f2c9a5' }, f: { main: '#ffe7a3', dark: '#b89a4a', light: '#fff5d6', skin: '#f2c9a5' } },
+    { l: { main: '#3ddc84', dark: '#1a7d48', light: '#93f0bd', skin: '#f2c9a5' }, f: { main: '#b5f2cf', dark: '#5aa67c', light: '#e2fbee', skin: '#f2c9a5' } },
+    { l: { main: '#4da3ff', dark: '#1d5aa3', light: '#9cccff', skin: '#f2c9a5' }, f: { main: '#b9dcff', dark: '#5f8fbf', light: '#e3f1ff', skin: '#f2c9a5' } }
+  ];
+
+  function travelFacing(aFrom, aTo, centerFacing, w) {
+    let total = wrap180(aTo - aFrom);
+    const viaCenter = wrap180(centerFacing - aFrom);
+    if (Math.abs(total) > 120 && total * viaCenter < 0) total -= 360 * Math.sign(total);
+    return aFrom + total * w;
+  }
+
+  function fakeOffset(local, t) {
+    const b = t < 3 ? Math.sin(Math.PI * clamp01(t / 3)) : 0;
+    return { ...local, x: local.x + 46 * b, y: local.y - 8 * b, a: local.a + 125 * b };
+  }
+
+  function buildScene(pat, fig, tau, rueda, rolePref) {
+    const cfg = travelConfig(fig, pat);
+    const hold = makeHold(pat, cfg);
+    const T = pat.T;
+    const loop = Math.floor(tau / T);
+    const t = tau - loop * T;
+    const totalShift = cfg.windows.reduce((sum, wn) => sum + wn.shift, 0);
+    const arm = sampleArm(pat, t);
+
+    const fLocal = sampleWho(pat, 'f', t, null);
+    const fGait = gait(pat, 'f', t, fLocal);
+    let lLocal = sampleWho(pat, 'l', t, hold);
+    const lGait = gait(pat, 'l', t, lLocal);
+    if (cfg.fake) lLocal = fakeOffset(lLocal, t);
+
+    // Loop-point fade for patterns that do not end where they start.
+    let fade = 1;
+    if (pat.reset) {
+      if (t > T - RESET_SWAP) fade = smooth((t - (T - RESET_SWAP)) / (RESET_SWAP * 0.8));
+      else if (t > T - 1) fade = 1 - smooth((t - (T - 1)) / (1 - RESET_SWAP));
+    }
+
+    const leaderKeyAt = (time) => {
+      let k = pat.keys[0];
+      pat.keys.forEach((kk) => { if (Math.abs(kk.t - time) < 0.01) k = kk; });
+      return { x: k.l.x, y: k.l.y, a: k.l.a };
+    };
+
+    // Active travel window (if any) and number of slots already advanced inside this loop.
+    let advanced = 0;
+    let win = null;
+    for (const wn of cfg.windows) {
+      if (t >= wn.t1) advanced += wn.shift;
+      else if (t >= wn.t0) { win = wn; break; } else break;
+    }
+    const winW = win ? smooth((t - win.t0) / (win.t1 - win.t0)) : 0;
+    const winRaw = win ? (t - win.t0) / (win.t1 - win.t0) : 0;
+    const fakeEnv = cfg.fake && t < 3 ? smooth(Math.sin(Math.PI * clamp01(t / 3)) * 4) : 0;
+    const freeEnv = win ? Math.min(smooth(winRaw / 0.15), 1 - smooth((winRaw - 0.75) / 0.25)) : fakeEnv;
+
+    const dancers = [];
+    const pairs = [];
+    const trails = [];
+    const dimL = rolePref === 'follower' ? 0.3 : 1;
+    const dimF = rolePref === 'leader' ? 0.3 : 1;
+
+    if (!rueda) {
+      const offX = (local, slots) => ({ ...local, x: local.x + slots * FLAT_SPACING });
+      dancers.push({ role: 'f', pose: fLocal, gait: fGait, alpha: dimF * fade, colors: SOLO_COLORS.f, label: 'Follower', spin: fLocal.spin });
+      if (win) {
+        const A = leaderKeyAt(win.from);
+        const B = sampleWho(pat, 'l', win.t1, null);
+        const mk = (from, to) => ({
+          x: lerp(from.x, to.x, winW),
+          y: lerp(from.y, to.y, winW) - 12 * Math.sin(Math.PI * winW),
+          a: travelFacing(from.a, to.a, 270, winW)
+        });
+        const incoming = mk(offX(A, -win.shift), B);
+        const outgoing = mk(A, offX(B, win.shift));
+        dancers.push({ role: 'l', pose: incoming, gait: lGait, alpha: dimL * smooth(winRaw / 0.4), colors: SOLO_COLORS.l, label: 'New leader', spin: '' });
+        dancers.push({ role: 'l', pose: outgoing, gait: lGait, alpha: dimL * (1 - smooth((winRaw - 0.3) / 0.6)), colors: SOLO_COLORS.l, label: winRaw < 0.5 ? 'Leader' : '', spin: '', ghost: true });
+        const late = winRaw >= 0.5;
+        pairs.push({ l: 1, f: late ? 0 : -1, arm, freeEnv: late ? freeEnv : 1 });
+        pairs.push({ l: 2, f: late ? -1 : 0, arm, freeEnv: late ? 1 : freeEnv });
+      } else {
+        dancers.push({ role: 'l', pose: lLocal, gait: lGait, alpha: dimL * fade, colors: SOLO_COLORS.l, label: 'Leader', spin: lLocal.spin });
+        pairs.push({ l: 1, f: 0, arm, freeEnv });
+      }
+      return { dancers, pairs, trails, center: v3(0, -60, 0), drift: pat.drift * tau, travel: cfg.windows.length > 0 || cfg.fake };
+    }
+
+    // ---- Rueda circle ----
+    const ringDeg = ((pat.drift * RUEDA_SCALE * tau) / RUEDA_R) / DEG;
+    const place = (slot, local) => {
+      const beta = (90 - slot * (360 / RUEDA_N) - ringDeg) * DEG;
+      const rho = beta - Math.PI / 2;
+      const c = Math.cos(rho);
+      const s = Math.sin(rho);
+      return {
+        x: RUEDA_R * Math.cos(beta) + (local.x * c - local.y * s) * RUEDA_SCALE,
+        y: RUEDA_R * Math.sin(beta) + (local.x * s + local.y * c) * RUEDA_SCALE,
+        a: local.a + rho / DEG
+      };
+    };
+    const leaderWorld = (i, time) => {
+      // Pure function of time so the travel trail can be sampled backwards.
+      let adv = 0;
+      let wn = null;
+      for (const cand of cfg.windows) {
+        if (time >= cand.t1) adv += cand.shift;
+        else if (time >= cand.t0) { wn = cand; break; } else break;
+      }
+      const slot = i + loop * totalShift + adv;
+      if (!wn) {
+        let loc = sampleWho(pat, 'l', time, hold);
+        if (cfg.fake) loc = fakeOffset(loc, time);
+        return place(slot, loc);
+      }
+      const w = smooth((time - wn.t0) / (wn.t1 - wn.t0));
+      const A = place(slot, leaderKeyAt(wn.from));
+      const B = place(slot + wn.shift, sampleWho(pat, 'l', wn.t1, null));
+      let x;
+      let y;
+      if (wn.cross) {
+        // Straight through the middle, keeping right so the leaders do not collide.
+        const dx = B.x - A.x;
+        const dy = B.y - A.y;
+        const len = Math.max(1, Math.hypot(dx, dy));
+        const side = 20 * Math.sin(Math.PI * w);
+        x = lerp(A.x, B.x, w) - (dy / len) * side;
+        y = lerp(A.y, B.y, w) + (dx / len) * side;
+      } else {
+        // Along the circle (counter-clockwise), dipping to the inside to pass.
+        const thA = Math.atan2(A.y, A.x);
+        let dTh = Math.atan2(B.y, B.x) - thA;
+        while (dTh > 0.05) dTh -= Math.PI * 2;
+        while (dTh < -Math.PI * 2) dTh += Math.PI * 2;
+        const th = thA + dTh * w;
+        const rad = lerp(Math.hypot(A.x, A.y), Math.hypot(B.x, B.y), w) - 14 * wn.shift * Math.sin(Math.PI * w);
+        x = rad * Math.cos(th);
+        y = rad * Math.sin(th);
+      }
+      const centerFacing = Math.atan2(-y, -x) / DEG;
+      return { x, y, a: travelFacing(A.a, B.a, centerFacing, w) };
+    };
+
+    for (let j = 0; j < RUEDA_N; j++) {
+      dancers.push({
+        role: 'f', pose: place(j, fLocal), gait: fGait,
+        alpha: dimF * fade, colors: RUEDA_COLORS[j].f,
+        label: j === 0 && rolePref === 'follower' ? 'You' : `F${j + 1}`, spin: fLocal.spin,
+        primary: j === 0 && rolePref !== 'leader'
+      });
+    }
+    for (let i = 0; i < RUEDA_N; i++) {
+      const slotNow = i + loop * totalShift + advanced + (win && winW >= 0.5 ? win.shift : 0);
+      dancers.push({
+        role: 'l', pose: leaderWorld(i, t), gait: lGait,
+        alpha: dimL * fade, colors: RUEDA_COLORS[i].l,
+        label: i === 0 && rolePref === 'leader' ? 'You' : `L${i + 1}`, spin: win ? '' : lLocal.spin,
+        primary: i === 0 && rolePref !== 'follower'
+      });
+      pairs.push({ l: RUEDA_N + i, f: mod(slotNow, RUEDA_N), arm, freeEnv });
+      if (win) {
+        const ptsTrail = [];
+        for (let k = 0; k <= 14; k++) {
+          const tt = t - k * 0.13;
+          if (tt < win.t0) break;
+          const p = leaderWorld(i, tt);
+          ptsTrail.push(v3(p.x, p.y, 1));
+        }
+        trails.push({ pts: ptsTrail, color: RUEDA_COLORS[i].l.main });
+      }
+    }
+    return { dancers, pairs, trails, center: v3(0, 0, 0), drift: 0, travel: cfg.windows.length > 0 || cfg.fake };
+  }
+
+  // ==================== SKELETON & HANDS ====================
+  function buildSkeleton(d) {
+    const pose = d.pose;
+    const g = d.gait;
+    const isF = d.role === 'f';
+    const hgt = isF ? 0.95 : 1;
+    const shHalf = isF ? 11.5 : 14;
+    const hs = g.hipShift;
+    const bob = g.bob;
+    const hipZ = 43 * hgt - bob;
+    const sl = -0.35 * hs;
+    const Z = (z) => z * hgt - bob;
+    const sk = {
+      pose,
+      hipL: pt(pose, 0, hs - 6, hipZ + (hs < 0 ? 0.9 : -0.9) * Math.min(1, Math.abs(hs) / 3)),
+      hipR: pt(pose, 0, hs + 6, hipZ + (hs > 0 ? 0.9 : -0.9) * Math.min(1, Math.abs(hs) / 3)),
+      pelvis: pt(pose, 0, hs, hipZ),
+      shL: pt(pose, 0, sl - shHalf, Z(68)),
+      shR: pt(pose, 0, sl + shHalf, Z(68)),
+      neck: pt(pose, 0.5, sl, Z(71)),
+      head: pt(pose, 1.5, sl, Z(80)),
+      nose: pt(pose, 9.5, sl, Z(79.5)),
+      hair: pt(pose, -6.5, sl, Z(81)),
+      floor: v3(pose.x, pose.y, 0),
+      floorFront: pt(pose, 20, 0, 0.5),
+      headZ: Z(80)
+    };
+    ['L', 'R'].forEach((side) => {
+      const f = g[side];
+      const ankle = pt(pose, f.x - 1, f.y, f.z + 3);
+      const hip = side === 'L' ? sk.hipL : sk.hipR;
+      const fwd = pt({ x: 0, y: 0, a: pose.a }, 1, 0, 0);
+      sk['ankle' + side] = ankle;
+      sk['toe' + side] = pt(pose, f.x + 8, f.y + (side === 'L' ? -1.5 : 1.5), f.z + 1.2);
+      sk['heel' + side] = pt(pose, f.x - 3.5, f.y, f.z + 1.2);
+      sk['knee' + side] = solveJoint(hip, ankle, 22 * hgt, 22 * hgt, v3(fwd.x, fwd.y, 0.15));
+      sk['glow' + side] = f.glow;
+    });
+    return sk;
+  }
+
+  const relaxedHands = (sk) => ({
+    L: pt(sk.pose, 5, -17.5, sk.shL.z - 23),
+    R: pt(sk.pose, 5, 17.5, sk.shR.z - 23)
+  });
+  const midZ = (a, b, z) => v3((a.x + b.x) / 2, (a.y + b.y) / 2, z);
+
+  // Hand targets for one hold. Returns { LL, LR, FL, FR, joins } (leader left/right, follower left/right).
+  function handsFor(skL, skF, mode, center) {
+    const rl = relaxedHands(skL);
+    const h = { LL: rl.L, LR: rl.R, FL: null, FR: null, joins: [] };
+    if (!skF) return h;
+    const rf = relaxedHands(skF);
+    h.FL = rf.L;
+    h.FR = rf.R;
+    const shOf = { LL: skL.shL, LR: skL.shR, FL: skF.shL, FR: skF.shR };
+    // A joined hand must be reachable by both arms: pull the target toward whichever shoulder is too far.
+    const join = (p, a, b) => {
+      let q = p;
+      for (let it = 0; it < 4; it++) {
+        [[shOf[a], a[0] === 'L' ? 31 : 28], [shOf[b], b[0] === 'L' ? 31 : 28]].forEach(([sh, max]) => {
+          const dv = vSub(q, sh);
+          const dl = vLen(dv);
+          if (dl > max) q = vAdd(sh, vMul(dv, max / dl));
+        });
+      }
+      h[a] = q; h[b] = q; h.joins.push(q);
+    };
+    const above = (dz) => {
+      // Over the follower's head, leaning toward the leader so his arm can reach.
+      const dx = skL.head.x - skF.head.x;
+      const dy = skL.head.y - skF.head.y;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const lean = Math.min(6, len * 0.2);
+      return v3(skF.head.x + (dx / len) * lean, skF.head.y + (dy / len) * lean, skF.headZ + dz);
+    };
+    switch (mode) {
+      case 'open':
+        join(midZ(skL.shL, skF.shR, 49), 'LL', 'FR');
+        break;
+      case 'two-hands':
+        join(midZ(skL.shL, skF.shR, 52), 'LL', 'FR');
+        join(midZ(skL.shR, skF.shL, 52), 'LR', 'FL');
+        break;
+      case 'crossed':
+        join(midZ(skL.shR, skF.shR, 55), 'LR', 'FR');
+        join(midZ(skL.shL, skF.shL, 49), 'LL', 'FL');
+        break;
+      case 'closed':
+        join(midZ(skL.shL, skF.shR, 62), 'LL', 'FR');
+        h.LR = pt(skF.pose, -2, -10, skF.shL.z - 8);
+        h.FL = pt(skL.pose, 2, 13.5, skL.shR.z - 3);
+        break;
+      case 'raise-left':
+        join(above(15), 'LL', 'FR');
+        break;
+      case 'two-up':
+        join(vAdd(above(15), pt({ x: 0, y: 0, a: skF.pose.a }, 0, 4, 0)), 'LL', 'FR');
+        join(vAdd(above(13), pt({ x: 0, y: 0, a: skF.pose.a }, 0, -4, 0)), 'LR', 'FL');
+        break;
+      case 'sombrero':
+        join(pt(skF.pose, -4, 10, skF.shR.z + 3), 'LR', 'FR');
+        join(pt(skL.pose, -4, -11, skL.shL.z + 3), 'LL', 'FL');
+        break;
+      case 'hammer-up':
+        join(above(15), 'LL', 'FR');
+        join(pt(skF.pose, -4, -9, 47), 'LR', 'FL');
+        break;
+      case 'hammerlock':
+        join(midZ(skL.shL, skF.shR, 58), 'LL', 'FR');
+        join(pt(skF.pose, -9, 3, 46), 'LR', 'FL');
+        break;
+      case 'center-up': {
+        const reach = (sh) => {
+          const dx = center.x - sh.x;
+          const dy = center.y - sh.y;
+          const len = Math.max(1, Math.hypot(dx, dy));
+          return v3(sh.x + (dx / len) * 12, sh.y + (dy / len) * 12, sh.z + 23);
+        };
+        h.LL = reach(skL.shL);
+        h.LR = reach(skL.shR);
+        h.FL = reach(skF.shL);
+        h.FR = reach(skF.shR);
+        break;
+      }
+      default:
+        break;
+    }
+    return h;
+  }
+
+  function blendHands(a, b, w) {
+    const out = { joins: w < 0.5 ? a.joins : b.joins };
+    ['LL', 'LR', 'FL', 'FR'].forEach((k) => {
+      out[k] = a[k] && b[k] ? vLerp(a[k], b[k], w) : a[k] || b[k];
+    });
+    return out;
+  }
+
+  // ==================== CAMERA ====================
   const cam = {
     viewMode: '3d',
-    ruedaMode: false, // false = 1 couple, true = 4 couples in Rueda circle
+    ruedaMode: false,
     yaw: 0.35,
     pitch: 0.44,
     defaultYaw: 0.35,
     defaultPitch3d: 0.44,
-    defaultPitchTop: 1.50
+    defaultPitchTop: 1.5
   };
-
-  const anim = {
-    canvas: null,
-    fig: null,
-    rolePref: 'both',
-    targetFrame: null,
-    currentPose: null,
-    rafId: null,
-    dragging: false,
-    lastPtrX: 0,
-    lastPtrY: 0,
-    lastBeat: 1,
-    activeBeat: 1
-  };
-
-  function lerp(a, b, t) {
-    return a + (b - a) * t;
-  }
-
-  function clonePose(frame) {
-    return {
-      l: { ...frame.l },
-      f: { ...frame.f },
-      arm: frame.arm
-    };
-  }
-
-  function dancerPoint3D(pose, dx, dy, dz) {
-    const rad = (pose.a * Math.PI) / 180;
-    const c = Math.cos(rad);
-    const s = Math.sin(rad);
-    return {
-      x: (pose.x - 160) + dx * c - dy * s,
-      y: (pose.y - 110) + dx * s + dy * c,
-      z: dz
-    };
-  }
-
-  function mid3D(p1, p2, bias = 0.5, zOverride) {
-    return {
-      x: p1.x + (p2.x - p1.x) * bias,
-      y: p1.y + (p2.y - p1.y) * bias,
-      z: zOverride !== undefined ? zOverride : p1.z + (p2.z - p1.z) * bias
-    };
-  }
 
   function project3D(p, w, h) {
     const cy = Math.cos(cam.yaw);
@@ -395,738 +882,506 @@ window.SalsaApp = window.SalsaApp || {};
     const rx = p.x * cy - p.y * sy;
     const ry = p.x * sy + p.y * cy;
     const rz = p.z - 40;
-
     const cp = Math.cos(cam.pitch);
     const sp = Math.sin(cam.pitch);
     const camY = ry * sp - rz * cp;
     const depth = ry * cp + rz * sp;
-
-    const camDist = cam.ruedaMode ? 575 : 375;
-    const focal = Math.min(w, h) * (cam.ruedaMode ? 1.24 : 1.32);
+    const camDist = cam.ruedaMode ? 600 : 390;
+    const focal = Math.min(w, h) * (cam.ruedaMode ? 1.5 : 2.0);
     const scale = focal / Math.max(95, camDist - depth);
-
-    return {
-      sx: w * 0.5 + rx * scale,
-      sy: h * (cam.ruedaMode ? 0.53 : 0.55) + camY * scale,
-      depth,
-      scale
-    };
+    return { sx: w * 0.5 + rx * scale, sy: h * (cam.ruedaMode ? 0.52 : 0.6) + camY * scale, depth, scale };
   }
 
-  // Transform a local single-couple dancer pose (centered at 160,110) into Rueda slot angle `slotDeg` at radius `R`
-  function transformToRuedaSlot(localPose, slotDeg, radius, scalePos = 0.68) {
-    const rad = (slotDeg * Math.PI) / 180;
-    const cx = Math.cos(rad) * radius;
-    const cy = Math.sin(rad) * radius;
-    // Tangent orientation: couple faces each other along the circle tangent, with -Y pointing inward to center
-    const tangRad = rad + Math.PI / 2;
-    const lx = (localPose.x - 160) * scalePos;
-    const ly = (localPose.y - 110) * scalePos;
-    const c = Math.cos(tangRad);
-    const s = Math.sin(tangRad);
-    return {
-      x: 160 + cx + lx * c - ly * s,
-      y: 110 + cy + lx * s + ly * c,
-      a: localPose.a + slotDeg + 90,
-      foot: localPose.foot,
-      spin: localPose.spin || ''
-    };
+  // ==================== RENDERER ====================
+  function convexHull(points) {
+    const p = points.slice().sort((a, b) => a.sx - b.sx || a.sy - b.sy);
+    const cross = (o, a, b) => (a.sx - o.sx) * (b.sy - o.sy) - (a.sy - o.sy) * (b.sx - o.sx);
+    const lower = [];
+    p.forEach((q) => {
+      while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], q) <= 0) lower.pop();
+      lower.push(q);
+    });
+    const upper = [];
+    p.slice().reverse().forEach((q) => {
+      while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], q) <= 0) upper.pop();
+      upper.push(q);
+    });
+    return lower.slice(0, -1).concat(upper.slice(0, -1));
   }
 
-  function getRuedaSwitchMode(fig) {
-    if (!fig) return { shift: 0, crossCenter: false, fake: false };
-    const id = fig.id;
-    if (id === 'tarro') return { shift: 0, crossCenter: false, fake: true };
-    if (id === 'la-cruz') return { shift: 2, crossCenter: true, fake: false };
-    if (id === 'dame-dos') return { shift: 2, crossCenter: false, fake: false };
-    if (
-      id === 'dame' ||
-      id === 'dame-una-con-una' ||
-      id === 'enchufla-y-dame' ||
-      id === 'prima' ||
-      id === 'pelota' ||
-      id === 'festival-de-pelotas' ||
-      id === 'puente' ||
-      id === 'trenza' ||
-      id === 'chao' ||
-      fig.category === 'partner-change'
-    ) {
-      return { shift: 1, crossCenter: false, fake: false };
-    }
-    return { shift: 0, crossCenter: false, fake: false };
-  }
-
-  // Build 4 couple poses arranged around the Rueda circle (with partner-change travel!)
-  function buildRuedaCouples(basePose, fig, beat) {
-    const R = 114;
-    const sw = getRuedaSwitchMode(fig);
-    const couples = [];
-
-    // Progress of partner switch across beats 1..8 (0 at beat 1, 1 by beat 3..8)
-    let switchProg = 0;
-    if (sw.shift > 0) {
-      if (beat === 1) switchProg = 0.15;
-      else if (beat === 2) switchProg = 0.62;
-      else switchProg = 1.0;
-    } else if (sw.fake) {
-      if (beat === 1) switchProg = 0.25;
-      else if (beat === 2) switchProg = 0.55;
-      else switchProg = 0.0;
-    }
-
-    for (let i = 0; i < 4; i++) {
-      // Counter-clockwise slots: 0°, -90°, -180°, -270°
-      const slotDeg = -i * 90;
-      const targetSlot = (i + (sw.fake ? 1 : sw.shift)) % 4;
-      const targetDeg = -targetSlot * 90;
-
-      // Follower stays at her slot dancing her part
-      const fPose = transformToRuedaSlot(basePose.f, slotDeg, R);
-
-      // Leader either dances in slot i, OR travels CCW (or across center) to targetSlot!
-      let lPose;
-      let armMode = basePose.arm;
-      if (sw.shift > 0 || sw.fake) {
-        const startSlotPos = transformToRuedaSlot(basePose.l, slotDeg, R);
-        const destSlotPos = transformToRuedaSlot(basePose.l, targetDeg, R);
-        if (sw.crossCenter && switchProg < 1) {
-          // Cut straight across the center of the circle
-          lPose = {
-            x: lerp(startSlotPos.x, destSlotPos.x, switchProg),
-            y: lerp(startSlotPos.y, destSlotPos.y, switchProg),
-            a: lerp(startSlotPos.a, destSlotPos.a, switchProg),
-            foot: basePose.l.foot,
-            spin: basePose.l.spin || ''
-          };
-          armMode = 'free-spin';
-        } else {
-          // Travel smoothly along an inner arc of the Rueda circle!
-          const travelDeg = slotDeg - (sw.fake ? 90 : sw.shift * 90) * switchProg;
-          const travelR = switchProg > 0 && switchProg < 1 ? R - 22 : R;
-          lPose = transformToRuedaSlot(basePose.l, travelDeg, travelR);
-          if (switchProg > 0 && switchProg < 0.95) {
-            armMode = 'free-spin';
-          }
-        }
-      } else {
-        lPose = transformToRuedaSlot(basePose.l, slotDeg, R);
-      }
-
-      couples.push({
-        index: i,
-        isPrimary: i === 0,
-        l: lPose,
-        f: fPose,
-        arm: armMode,
-        slotDeg,
-        targetDeg,
-        showTravelArrow: sw.shift > 0 || sw.fake,
-        crossCenter: sw.crossCenter,
-        isFake: sw.fake
-      });
-    }
-
-    // For partner-change figures where Leader i arrives at Follower (i+shift), pair hands with their NEW follower!
-    if (sw.shift > 0 && switchProg >= 0.95) {
-      return couples.map((c, i) => {
-        const newPartner = couples[(i + sw.shift) % 4];
-        return {
-          ...c,
-          fForHands: newPartner.f
-        };
-      });
-    }
-    return couples.map((c) => ({ ...c, fForHands: c.f }));
-  }
-
-  function buildSkeleton(pose, armMode, isLeader) {
-    const duckZ = armMode === 'duck-under' && isLeader ? -18 : 0;
-    const lStep = pose.foot === 'L';
-    const rStep = pose.foot === 'R';
-
-    return {
-      footL: dancerPoint3D(pose, lStep ? 13 : -2, -7, lStep ? 4 : 0),
-      footR: dancerPoint3D(pose, rStep ? 13 : -2, 7, rStep ? 4 : 0),
-      kneeL: dancerPoint3D(pose, lStep ? 8 : 0, -7, 22 + duckZ * 0.3),
-      kneeR: dancerPoint3D(pose, rStep ? 8 : 0, 7, 22 + duckZ * 0.3),
-      hipL: dancerPoint3D(pose, 0, -6, 40 + duckZ * 0.5),
-      hipR: dancerPoint3D(pose, 0, 6, 40 + duckZ * 0.5),
-      pelvis: dancerPoint3D(pose, 0, 0, 41 + duckZ * 0.5),
-      chest: dancerPoint3D(pose, 1, 0, 66 + duckZ),
-      chestFront: dancerPoint3D(pose, 7, 0, 56 + duckZ),
-      shL: dancerPoint3D(pose, 0, -14, 66 + duckZ),
-      shR: dancerPoint3D(pose, 0, 14, 66 + duckZ),
-      head: dancerPoint3D(pose, 2, 0, 81 + duckZ),
-      nose: dancerPoint3D(pose, 12, 0, 81 + duckZ),
-      hairBack: dancerPoint3D(pose, -7, 0, 82 + duckZ),
-      floorFront: dancerPoint3D(pose, 22, 0, 1),
-      floorCenter: dancerPoint3D(pose, 0, 0, 1),
-      lStep,
-      rStep,
-      spin: pose.spin || ''
-    };
-  }
-
-  function compute3DHands(skL, skF, poseL, poseF, armMode) {
-    let lHandL = dancerPoint3D(poseL, 14, -18, 48);
-    let lHandR = dancerPoint3D(poseL, 12, 18, 48);
-    let fHandL = dancerPoint3D(poseF, 12, -18, 48);
-    let fHandR = dancerPoint3D(poseF, 14, 18, 48);
-    let elbowLiftL = -6;
-    let elbowLiftR = -6;
-    let fElbowLiftL = -6;
-    let fElbowLiftR = -6;
-
-    const joinedHands = [];
-    let halo = null;
-    let dropLine = null;
-
-    if (armMode === 'open') {
-      const j = mid3D(skL.shL, skF.shR, 0.5, 50);
-      lHandL = j;
-      fHandR = j;
-      joinedHands.push({ ...j, high: false });
-    } else if (armMode === 'two-hands') {
-      const j1 = mid3D(skL.shL, skF.shR, 0.5, 52);
-      const j2 = mid3D(skL.shR, skF.shL, 0.5, 52);
-      lHandL = j1;
-      fHandR = j1;
-      lHandR = j2;
-      fHandL = j2;
-      joinedHands.push({ ...j1, high: false }, { ...j2, high: false });
-    } else if (armMode === 'closed') {
-      const j1 = mid3D(skL.shL, skF.shR, 0.5, 58);
-      lHandL = j1;
-      fHandR = j1;
-      lHandR = dancerPoint3D(poseF, -6, -8, 60);
-      fHandL = dancerPoint3D(poseL, -2, 12, 66);
-      joinedHands.push({ ...j1, high: false });
-    } else if (armMode === 'raise-left') {
-      // Dramatic high overhead arch well above Follower's head (z = 118 vs head z = 81!)
-      const hi = { x: skF.head.x, y: skF.head.y, z: 118 };
-      lHandL = hi;
-      fHandR = hi;
-      elbowLiftL = 14;
-      fElbowLiftR = 16;
-      joinedHands.push({ ...hi, high: true });
-      halo = { x: hi.x, y: hi.y, z: hi.z, r: 17 };
-      dropLine = { top: hi, bottom: { x: skF.head.x, y: skF.head.y, z: 89 } };
-    } else if (armMode === 'hat-drape') {
-      // Both arms lift HIGH overhead (z = 112) and curve over Follower's shoulders
-      const j1 = dancerPoint3D(poseF, -4, 14, 108);
-      const j2 = dancerPoint3D(poseF, -4, -14, 108);
-      lHandL = j1;
-      fHandR = j1;
-      lHandR = j2;
-      fHandL = j2;
-      elbowLiftL = 16;
-      elbowLiftR = 16;
-      fElbowLiftL = 14;
-      fElbowLiftR = 14;
-      joinedHands.push({ ...j1, high: true }, { ...j2, high: true });
-      halo = { x: skF.head.x, y: skF.head.y, z: 110, r: 22 };
-      dropLine = { top: { x: skF.head.x, y: skF.head.y, z: 110 }, bottom: { x: skF.head.x, y: skF.head.y, z: 89 } };
-    } else if (armMode === 'hammerlock') {
-      const back = dancerPoint3D(poseF, -13, 4, 44);
-      lHandR = back;
-      fHandR = back;
-      const hi = mid3D(skL.shL, skF.shL, 0.5, 106);
-      lHandL = hi;
-      fHandL = hi;
-      elbowLiftL = 12;
-      fElbowLiftL = 12;
-      joinedHands.push({ ...back, high: false }, { ...hi, high: true });
-      halo = { x: hi.x, y: hi.y, z: hi.z, r: 14 };
-    } else if (armMode === 'duck-under') {
-      const overL = { x: skL.head.x, y: skL.head.y, z: 112 };
-      lHandL = overL;
-      fHandL = overL;
-      elbowLiftL = 14;
-      fElbowLiftL = 14;
-      const back = dancerPoint3D(poseF, -10, 6, 46);
-      lHandR = back;
-      fHandR = back;
-      joinedHands.push({ ...overL, high: true });
-      halo = { x: overL.x, y: overL.y, z: 112, r: 19 };
-      dropLine = { top: overL, bottom: { x: skL.head.x, y: skL.head.y, z: 72 } };
-    } else if (armMode === 'free-spin') {
-      lHandL = dancerPoint3D(poseL, 12, -24, 56);
-      lHandR = dancerPoint3D(poseL, 12, 24, 56);
-      fHandL = dancerPoint3D(poseF, 14, -26, 66);
-      fHandR = dancerPoint3D(poseF, 14, 26, 66);
-    } else if (armMode === 'center-up') {
-      const cPt = { x: 0, y: -42, z: 114 };
-      lHandL = mid3D(skL.shL, cPt, 0.65, 108);
-      lHandR = mid3D(skL.shR, cPt, 0.65, 108);
-      fHandL = mid3D(skF.shL, cPt, 0.65, 108);
-      fHandR = mid3D(skF.shR, cPt, 0.65, 108);
-      elbowLiftL = 12;
-      elbowLiftR = 12;
-      fElbowLiftL = 12;
-      fElbowLiftR = 12;
-      halo = { x: 0, y: -36, z: 112, r: 16 };
-    }
-
-    return {
-      lHandL, lHandR, fHandL, fHandR,
-      elbowLiftL, elbowLiftR, fElbowLiftL, fElbowLiftR,
-      joinedHands, halo, dropLine
-    };
-  }
-
-  function drawScene(canvas, pose, rolePref) {
-    if (!canvas || !pose) return;
+  function drawScene(canvas, scene) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rect = canvas.getBoundingClientRect();
     const w = Math.max(260, Math.round(rect.width || 320));
     const h = Math.max(210, Math.round(rect.height || 255));
-
     if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
       canvas.width = w * dpr;
       canvas.height = h * dpr;
     }
-
     const ctx = canvas.getContext('2d');
     ctx.save();
-    ctx.scale(dpr, dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const proj = (p) => project3D(p, w, h);
 
-    // Background gradient
-    const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.55, 12, w * 0.5, h * 0.55, w * 0.68);
-    bgGrad.addColorStop(0, '#27202b');
-    bgGrad.addColorStop(1, '#141116');
-    ctx.fillStyle = bgGrad;
+    const bg = ctx.createRadialGradient(w * 0.5, h * 0.55, 12, w * 0.5, h * 0.55, w * 0.68);
+    bg.addColorStop(0, '#27202b');
+    bg.addColorStop(1, '#141116');
+    ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
-    // 1. Dance floor circle & axes on Z=0
-    const floorR = cam.ruedaMode ? 172 : 92;
-    ctx.strokeStyle = 'rgba(255, 245, 235, 0.1)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    const ringSteps = 48;
-    for (let i = 0; i <= ringSteps; i++) {
-      const ang = (i / ringSteps) * Math.PI * 2;
-      const pt = project3D({ x: Math.cos(ang) * floorR, y: Math.sin(ang) * floorR, z: 0 }, w, h);
-      if (i === 0) ctx.moveTo(pt.sx, pt.sy);
-      else ctx.lineTo(pt.sx, pt.sy);
-    }
+    const ring = (cx, cy, radius, a0 = 0, a1 = Math.PI * 2) => {
+      ctx.beginPath();
+      for (let i = 0; i <= 56; i++) {
+        const ang = a0 + ((a1 - a0) * i) / 56;
+        const q = proj(v3(cx + Math.cos(ang) * radius, cy + Math.sin(ang) * radius, 0));
+        if (i === 0) ctx.moveTo(q.sx, q.sy);
+        else ctx.lineTo(q.sx, q.sy);
+      }
+    };
+
+    // ---- Floor ----
+    const floorR = cam.ruedaMode ? 172 : 76;
+    ring(0, 0, floorR);
     ctx.closePath();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.025)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+    ctx.strokeStyle = 'rgba(255, 245, 235, 0.12)';
+    ctx.lineWidth = 1.2;
     ctx.fill();
     ctx.stroke();
 
-    // Inner Rueda ring guide
+    ctx.save();
+    ctx.setLineDash([5, 5]);
+    ctx.strokeStyle = 'rgba(244, 185, 66, 0.22)';
     if (cam.ruedaMode) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(244, 185, 66, 0.16)';
-      ctx.setLineDash([5, 5]);
-      ctx.beginPath();
-      for (let i = 0; i <= ringSteps; i++) {
-        const ang = (i / ringSteps) * Math.PI * 2;
-        const pt = project3D({ x: Math.cos(ang) * 102, y: Math.sin(ang) * 102, z: 0 }, w, h);
-        if (i === 0) ctx.moveTo(pt.sx, pt.sy);
-        else ctx.lineTo(pt.sx, pt.sy);
-      }
-      ctx.closePath();
+      ring(0, 0, RUEDA_R);
       ctx.stroke();
-      ctx.restore();
-    }
-
-    const ax1 = project3D({ x: -floorR, y: 0, z: 0 }, w, h);
-    const ax2 = project3D({ x: floorR, y: 0, z: 0 }, w, h);
-    const ay1 = project3D({ x: 0, y: -floorR, z: 0 }, w, h);
-    const ay2 = project3D({ x: 0, y: floorR, z: 0 }, w, h);
-    ctx.strokeStyle = 'rgba(255, 245, 235, 0.06)';
-    ctx.beginPath();
-    ctx.moveTo(ax1.sx, ax1.sy);
-    ctx.lineTo(ax2.sx, ax2.sy);
-    ctx.moveTo(ay1.sx, ay1.sy);
-    ctx.lineTo(ay2.sx, ay2.sy);
-    ctx.stroke();
-
-    // Build list of couples to render (1 couple or 4-couple Rueda circle!)
-    const couples = cam.ruedaMode
-      ? buildRuedaCouples(pose, anim.fig, anim.activeBeat)
-      : [{ index: 0, isPrimary: true, l: pose.l, f: pose.f, fForHands: pose.f, arm: pose.arm, showTravelArrow: false }];
-
-    // Draw Rueda travel arrows on the floor for partner changes
-    if (cam.ruedaMode && couples[0] && couples[0].showTravelArrow) {
-      ctx.save();
-      ctx.strokeStyle = couples[0].isFake ? 'rgba(244, 185, 66, 0.4)' : 'rgba(240, 90, 59, 0.6)';
-      ctx.lineWidth = 2;
-      ctx.setLineDash([4, 4]);
-      couples.forEach((c) => {
+      ctx.setLineDash([]);
+      const c0 = proj(v3(0, 0, 0));
+      ctx.fillStyle = 'rgba(244, 185, 66, 0.35)';
+      ctx.beginPath();
+      ctx.arc(c0.sx, c0.sy, 3, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Arc of the Rueda circle the couple stands on; its centre is toward -y.
+      const RC = 210;
+      ring(0, -RC, RC, Math.PI / 2 - 0.36, Math.PI / 2 + 0.36);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = 'rgba(244, 185, 66, 0.3)';
+      const off = mod(scene.drift / RC, 0.115);
+      for (let k = -4; k <= 4; k++) {
+        const ang = Math.PI / 2 - k * 0.115 + off;
+        if (Math.abs(ang - Math.PI / 2) > 0.36) continue;
+        const a = proj(v3(Math.cos(ang) * (RC - 4), -RC + Math.sin(ang) * (RC - 4), 0));
+        const b = proj(v3(Math.cos(ang) * (RC + 4), -RC + Math.sin(ang) * (RC + 4), 0));
         ctx.beginPath();
-        if (c.crossCenter) {
-          const sRad = (c.slotDeg * Math.PI) / 180;
-          const eRad = (c.targetDeg * Math.PI) / 180;
-          const p1 = project3D({ x: Math.cos(sRad) * 95, y: Math.sin(sRad) * 95, z: 1 }, w, h);
-          const p2 = project3D({ x: Math.cos(eRad) * 95, y: Math.sin(eRad) * 95, z: 1 }, w, h);
-          ctx.moveTo(p1.sx, p1.sy);
-          ctx.lineTo(p2.sx, p2.sy);
-        } else {
-          const steps = 12;
-          const startA = (c.slotDeg * Math.PI) / 180;
-          const endA = (c.targetDeg * Math.PI) / 180;
-          const diff = endA - startA;
-          const ccwDiff = diff > 0 ? diff - Math.PI * 2 : diff;
-          for (let s = 0; s <= steps; s++) {
-            const ang = startA + (ccwDiff * s) / steps;
-            const pt = project3D({ x: Math.cos(ang) * 92, y: Math.sin(ang) * 92, z: 1 }, w, h);
-            if (s === 0) ctx.moveTo(pt.sx, pt.sy);
-            else ctx.lineTo(pt.sx, pt.sy);
-          }
-        }
+        ctx.moveTo(a.sx, a.sy);
+        ctx.lineTo(b.sx, b.sy);
         ctx.stroke();
-      });
-      ctx.restore();
+      }
+      const lab = proj(v3(0, -66, 0));
+      ctx.fillStyle = 'rgba(244, 185, 66, 0.5)';
+      ctx.font = '600 9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('↑ centre of Rueda', lab.sx, lab.sy);
     }
+    ctx.restore();
 
-    // Ground shadows + facing floor arrow + spin-trail ring!
-    const drawFloorIndicators = (p, sk, color, alpha, highlightRing = false) => {
-      const sp = project3D({ x: p.x - 160, y: p.y - 110, z: 0 }, w, h);
+    // ---- Travel trails (partner changes) ----
+    scene.trails.forEach((tr) => {
+      for (let i = 1; i < tr.pts.length; i++) {
+        const a = proj(tr.pts[i - 1]);
+        const b = proj(tr.pts[i]);
+        ctx.globalAlpha = 0.75 * (1 - i / tr.pts.length);
+        ctx.strokeStyle = tr.color;
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(a.sx, a.sy);
+        ctx.lineTo(b.sx, b.sy);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    });
+
+    const skels = scene.dancers.map(buildSkeleton);
+
+    // ---- Floor indicators: shadow, facing wedge, spin arrow ----
+    scene.dancers.forEach((d, idx) => {
+      const sk = skels[idx];
+      const sp = proj(sk.floor);
+      const squash = Math.max(0.28, Math.sin(cam.pitch));
       ctx.save();
-      ctx.globalAlpha = 0.28 * alpha;
+      ctx.globalAlpha = 0.3 * d.alpha;
       ctx.fillStyle = '#000';
       ctx.beginPath();
-      ctx.ellipse(sp.sx, sp.sy, 18 * sp.scale, Math.max(5, 16 * sp.scale * Math.sin(cam.pitch)), 0, 0, Math.PI * 2);
+      ctx.ellipse(sp.sx, sp.sy, 17 * sp.scale, 17 * sp.scale * squash, 0, 0, Math.PI * 2);
       ctx.fill();
-
-      if (highlightRing) {
-        ctx.globalAlpha = 0.7;
-        ctx.strokeStyle = '#f4b942';
-        ctx.lineWidth = 1.6;
+      if (cam.ruedaMode) {
+        ctx.globalAlpha = (d.primary ? 0.95 : 0.55) * d.alpha;
+        ctx.strokeStyle = d.primary ? '#ffffff' : d.colors.main;
+        ctx.lineWidth = d.primary ? 2 : 1.4;
         ctx.beginPath();
-        ctx.ellipse(sp.sx, sp.sy, 22 * sp.scale, Math.max(7, 20 * sp.scale * Math.sin(cam.pitch)), 0, 0, Math.PI * 2);
+        ctx.ellipse(sp.sx, sp.sy, 20 * sp.scale, 20 * sp.scale * squash, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
-
-      const fc = project3D(sk.floorCenter, w, h);
-      const ff = project3D(sk.floorFront, w, h);
-      ctx.globalAlpha = 0.65 * alpha;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2;
+      // Facing arrow on the floor: a solid wedge pointing where the dancer looks
+      const tipF = proj(pt(d.pose, 27, 0, 0.5));
+      const baseL = proj(pt(d.pose, 13, -8, 0.5));
+      const baseR = proj(pt(d.pose, 13, 8, 0.5));
+      ctx.globalAlpha = 0.85 * d.alpha;
+      ctx.fillStyle = d.colors.main;
       ctx.beginPath();
-      ctx.moveTo(fc.sx, fc.sy);
-      ctx.lineTo(ff.sx, ff.sy);
-      ctx.stroke();
-
-      if (sk.spin) {
-        ctx.globalAlpha = 0.9 * alpha;
-        ctx.strokeStyle = '#f4b942';
-        ctx.lineWidth = 2.4;
+      ctx.moveTo(tipF.sx, tipF.sy);
+      ctx.lineTo(baseL.sx, baseL.sy);
+      ctx.lineTo(baseR.sx, baseR.sy);
+      ctx.closePath();
+      ctx.fill();
+      if (d.spin) {
+        const base = d.pose.a * DEG;
+        const span = Math.PI * 1.1;
+        const a0 = d.spin === 'cw' ? base - span : base + span;
+        ctx.globalAlpha = 0.9 * d.alpha;
+        ctx.strokeStyle = GOLD;
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
-        const baseRad = (p.a * Math.PI) / 180;
-        const arcSpan = Math.PI * 1.15;
-        const startA = sk.spin === 'cw' ? baseRad - arcSpan : baseRad;
-        const endA = sk.spin === 'cw' ? baseRad : baseRad + arcSpan;
-        const steps = 18;
-        let tipPt = null;
-        for (let i = 0; i <= steps; i++) {
-          const ang = startA + ((endA - startA) * i) / steps;
-          const pt = project3D({
-            x: (p.x - 160) + Math.cos(ang) * 24,
-            y: (p.y - 110) + Math.sin(ang) * 24,
-            z: 2
-          }, w, h);
-          if (i === 0) ctx.moveTo(pt.sx, pt.sy);
-          else ctx.lineTo(pt.sx, pt.sy);
-          if ((sk.spin === 'cw' && i === steps) || (sk.spin === 'ccw' && i === 0)) {
-            tipPt = pt;
-          }
+        let tip = null;
+        for (let i = 0; i <= 18; i++) {
+          const ang = a0 + ((base - a0) * i) / 18;
+          const q = proj(v3(d.pose.x + Math.cos(ang) * 23, d.pose.y + Math.sin(ang) * 23, 1));
+          if (i === 0) ctx.moveTo(q.sx, q.sy);
+          else ctx.lineTo(q.sx, q.sy);
+          tip = q;
         }
         ctx.stroke();
-        if (tipPt) {
-          ctx.fillStyle = '#f4b942';
-          ctx.beginPath();
-          ctx.arc(tipPt.sx, tipPt.sy, 3.8, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        ctx.fillStyle = GOLD;
+        ctx.beginPath();
+        ctx.arc(tip.sx, tip.sy, 3.6, 0, Math.PI * 2);
+        ctx.fill();
       }
       ctx.restore();
-    };
+    });
 
-    // Depth-sorted 3D draw commands
+    // ---- Depth-sorted body parts ----
     const items = [];
-
-    const addSeg = (p1, p2, color, width, alpha, glow = false) => {
-      const a = project3D(p1, w, h);
-      const b = project3D(p2, w, h);
+    const seg = (p1, p2, color, width, alpha, bias = 0) => {
+      const a = proj(p1);
+      const b = proj(p2);
       items.push({
-        depth: (a.depth + b.depth) * 0.5,
+        depth: (a.depth + b.depth) * 0.5 + bias,
         draw: () => {
-          ctx.save();
           ctx.globalAlpha = alpha;
-          if (glow) {
-            ctx.shadowColor = '#f4b942';
-            ctx.shadowBlur = 10;
-          }
           ctx.strokeStyle = color;
-          ctx.lineWidth = Math.max(1.6, width * ((a.scale + b.scale) * 0.5));
+          ctx.lineWidth = Math.max(1.4, width * (a.scale + b.scale) * 0.5);
           ctx.lineCap = 'round';
           ctx.beginPath();
           ctx.moveTo(a.sx, a.sy);
           ctx.lineTo(b.sx, b.sy);
           ctx.stroke();
-          ctx.restore();
         }
       });
     };
-
-    const addShoe = (p, active, letter, strokeCol, alpha, showLetter = true) => {
-      const sp = project3D(p, w, h);
+    const poly = (pts3, fill, stroke, alpha, bias = 0, hull = false) => {
+      let q = pts3.map(proj);
+      const depth = q.reduce((sum, p) => sum + p.depth, 0) / q.length + bias;
+      if (hull) q = convexHull(q);
       items.push({
-        depth: sp.depth - 2,
+        depth,
         draw: () => {
-          ctx.save();
           ctx.globalAlpha = alpha;
-          const r = (active ? 7.0 : 5.4) * sp.scale;
-          ctx.fillStyle = active ? '#f4b942' : '#251e26';
-          ctx.strokeStyle = active ? '#fff' : strokeCol;
-          ctx.lineWidth = active ? 2 : 1.5;
+          ctx.fillStyle = fill;
           ctx.beginPath();
-          ctx.arc(sp.sx, sp.sy, r, 0, Math.PI * 2);
+          q.forEach((p, i) => (i === 0 ? ctx.moveTo(p.sx, p.sy) : ctx.lineTo(p.sx, p.sy)));
+          ctx.closePath();
           ctx.fill();
-          ctx.stroke();
-          if (showLetter) {
-            ctx.fillStyle = active ? '#151215' : '#f7f3ee';
-            ctx.font = `700 ${Math.max(8, Math.round(8.5 * sp.scale))}px sans-serif`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(letter, sp.sx, sp.sy + 0.5);
+          if (stroke) {
+            ctx.strokeStyle = stroke;
+            ctx.lineWidth = 1.2;
+            ctx.lineJoin = 'round';
+            ctx.stroke();
           }
-          ctx.restore();
         }
       });
     };
-
-    const addDancer = (sk, handL, handR, elLiftL, elLiftR, colors, alpha, roleLabel, isFollower, isHiL, isHiR, showLabels) => {
-      addShoe(sk.footL, sk.lStep, 'L', colors.primary, alpha, showLabels);
-      addShoe(sk.footR, sk.rStep, 'R', colors.primary, alpha, showLabels);
-
-      addSeg(sk.footL, sk.kneeL, colors.leg, 4.4, alpha);
-      addSeg(sk.kneeL, sk.hipL, colors.leg, 5.2, alpha);
-      addSeg(sk.footR, sk.kneeR, colors.leg, 4.4, alpha);
-      addSeg(sk.kneeR, sk.hipR, colors.leg, 5.2, alpha);
-
-      addSeg(sk.hipL, sk.hipR, colors.torso, 7.5, alpha);
-      addSeg(sk.pelvis, sk.chest, colors.torso, 12.5, alpha);
-      addSeg(sk.chest, sk.chestFront, '#fff', 3.4, alpha * 0.75);
-      addSeg(sk.shL, sk.shR, colors.primary, 7.8, alpha);
-
-      const elbowL = mid3D(sk.shL, handL, 0.5, (sk.shL.z + handL.z) * 0.5 + elLiftL);
-      const elbowR = mid3D(sk.shR, handR, 0.5, (sk.shR.z + handR.z) * 0.5 + elLiftR);
-      const colL = isHiL ? '#f4b942' : colors.arm;
-      const colR = isHiR ? '#f4b942' : colors.arm;
-      addSeg(sk.shL, elbowL, colL, isHiL ? 4.8 : 4.2, alpha, isHiL);
-      addSeg(elbowL, handL, colL, isHiL ? 4.4 : 3.8, alpha, isHiL);
-      addSeg(sk.shR, elbowR, colR, isHiR ? 4.8 : 4.2, alpha, isHiR);
-      addSeg(elbowR, handR, colR, isHiR ? 4.4 : 3.8, alpha, isHiR);
-
-      const spHead = project3D(sk.head, w, h);
-      const spNose = project3D(sk.nose, w, h);
-      const spBun = project3D(sk.hairBack, w, h);
+    const dot = (p3, radius, fill, stroke, alpha, bias = 0) => {
+      const q = proj(p3);
       items.push({
-        depth: spHead.depth + 2,
+        depth: q.depth + bias,
         draw: () => {
-          ctx.save();
           ctx.globalAlpha = alpha;
-          if (isFollower) {
-            ctx.fillStyle = '#2d8a8a';
-            ctx.beginPath();
-            ctx.arc(spBun.sx, spBun.sy, 4.2 * spHead.scale, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = Math.max(2.2, 3 * spHead.scale);
-          ctx.lineCap = 'round';
+          ctx.fillStyle = fill;
           ctx.beginPath();
-          ctx.moveTo(spHead.sx, spHead.sy);
-          ctx.lineTo(spNose.sx, spNose.sy);
-          ctx.stroke();
-
-          const hr = 8.5 * spHead.scale;
-          ctx.fillStyle = colors.headFill;
-          ctx.strokeStyle = colors.primary;
-          ctx.lineWidth = 2.2;
-          ctx.beginPath();
-          ctx.arc(spHead.sx, spHead.sy, hr, 0, Math.PI * 2);
+          ctx.arc(q.sx, q.sy, Math.max(1.2, radius * q.scale), 0, Math.PI * 2);
           ctx.fill();
-          ctx.stroke();
-
-          if (showLabels) {
-            const tag = sk.spin === 'cw' ? `${roleLabel} ↻` : sk.spin === 'ccw' ? `${roleLabel} ↺` : roleLabel;
-            ctx.fillStyle = sk.spin ? '#f4b942' : colors.label;
-            ctx.font = '700 10.5px sans-serif';
-            ctx.textAlign = 'center';
-            ctx.fillText(tag, spHead.sx, spHead.sy - hr - 6);
+          if (stroke) {
+            ctx.strokeStyle = stroke;
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
           }
-          ctx.restore();
         }
       });
     };
 
-    // Render all couples (1 in solo mode, 4 in Rueda mode)
-    couples.forEach((c) => {
-      const skL = buildSkeleton(c.l, c.arm, true);
-      const skF = buildSkeleton(c.f, c.arm, false);
-      const skFHands = c.fForHands === c.f ? skF : buildSkeleton(c.fForHands, c.arm, false);
-      const hands = compute3DHands(skL, skFHands, c.l, c.fForHands, c.arm);
-
-      const baseScaleAlpha = c.isPrimary ? 1.0 : 0.68;
-      const alphaL = (rolePref === 'follower' ? 0.30 : 1.0) * baseScaleAlpha;
-      const alphaF = (rolePref === 'leader' ? 0.30 : 1.0) * baseScaleAlpha;
-      const showLabels = !cam.ruedaMode || c.isPrimary;
-
-      drawFloorIndicators(c.l, skL, '#f05a3b', alphaL, cam.ruedaMode && c.isPrimary);
-      drawFloorIndicators(c.f, skF, '#45c4c4', alphaF, cam.ruedaMode && c.isPrimary);
-
-      const isOverhead = c.arm === 'raise-left' || c.arm === 'hat-drape' || c.arm === 'duck-under' || c.arm === 'center-up';
-
-      addDancer(
-        skL,
-        hands.lHandL,
-        hands.lHandR,
-        hands.elbowLiftL,
-        hands.elbowLiftR,
-        { primary: '#f05a3b', torso: '#9b3826', leg: '#7b2c1e', arm: '#ff8c73', headFill: '#2b1715', label: '#ffa591' },
-        alphaL,
-        cam.ruedaMode ? 'You (L)' : 'Leader',
-        false,
-        isOverhead || c.arm === 'hammerlock',
-        c.arm === 'hat-drape' || c.arm === 'center-up',
-        showLabels
-      );
-
-      // For Follower hands, use her own slot's connected hands
-      const fHandsOwn = c.fForHands === c.f ? hands : compute3DHands(skL, skF, c.l, c.f, 'open');
-      addDancer(
-        skF,
-        fHandsOwn.fHandL,
-        fHandsOwn.fHandR,
-        fHandsOwn.fElbowLiftL,
-        fHandsOwn.fElbowLiftR,
-        { primary: '#45c4c4', torso: '#216e72', leg: '#195458', arm: '#6ae0e0', headFill: '#142b2d', label: '#6ae0e0' },
-        alphaF,
-        cam.ruedaMode ? 'Partner (F)' : 'Follower',
-        true,
-        c.arm === 'hat-drape' || c.arm === 'duck-under' || c.arm === 'center-up' || c.arm === 'hammerlock',
-        c.arm === 'raise-left' || c.arm === 'hat-drape' || c.arm === 'center-up',
-        showLabels
-      );
-
-      if (hands.dropLine && showLabels) {
-        const tPt = project3D(hands.dropLine.top, w, h);
-        const bPt = project3D(hands.dropLine.bottom, w, h);
-        items.push({
-          depth: tPt.depth + 3,
-          draw: () => {
-            ctx.save();
-            ctx.strokeStyle = 'rgba(244, 185, 66, 0.55)';
-            ctx.lineWidth = 1.5;
-            ctx.setLineDash([3, 3]);
-            ctx.beginPath();
-            ctx.moveTo(tPt.sx, tPt.sy);
-            ctx.lineTo(bPt.sx, bPt.sy);
-            ctx.stroke();
-            ctx.restore();
-          }
-        });
+    // Hands per pair (leader + current partner), cross-faded between holds.
+    const handOf = scene.dancers.map(() => null);
+    const joinDots = [];
+    scene.pairs.forEach((pr) => {
+      const skL = skels[pr.l];
+      const skF = pr.f >= 0 ? skels[pr.f] : null;
+      let hd = blendHands(handsFor(skL, skF, pr.arm.a, scene.center), handsFor(skL, skF, pr.arm.b, scene.center), pr.arm.w);
+      if (pr.freeEnv > 0) {
+        const fr = handsFor(skL, skF, 'free', scene.center);
+        const joins = pr.freeEnv > 0.5 ? [] : hd.joins;
+        hd = blendHands(hd, fr, pr.freeEnv);
+        hd.joins = joins;
       }
-
-      if (hands.halo && showLabels) {
-        const sh = project3D(hands.halo, w, h);
-        items.push({
-          depth: sh.depth + 4,
-          draw: () => {
-            ctx.save();
-            ctx.fillStyle = 'rgba(244, 185, 66, 0.16)';
-            ctx.strokeStyle = '#f4b942';
-            ctx.lineWidth = 1.8;
-            ctx.setLineDash([4, 3]);
-            ctx.beginPath();
-            ctx.arc(sh.sx, sh.sy, hands.halo.r * sh.scale, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.fillStyle = '#f4b942';
-            ctx.font = '800 9px sans-serif';
-            ctx.textAlign = 'center';
-            ctx.fillText('↑ OVERHEAD', sh.sx, sh.sy - hands.halo.r * sh.scale - 5);
-            ctx.restore();
-          }
-        });
-      }
-
-      hands.joinedHands.forEach((hp) => {
-        const sp = project3D(hp, w, h);
-        items.push({
-          depth: sp.depth + 5,
-          draw: () => {
-            ctx.save();
-            ctx.globalAlpha = baseScaleAlpha;
-            ctx.fillStyle = hp.high ? '#f4b942' : '#fff';
-            ctx.strokeStyle = hp.high ? '#fff' : '#f4b942';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.arc(sp.sx, sp.sy, (hp.high ? 5.2 : 3.8) * sp.scale, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
-            ctx.restore();
-          }
-        });
-      });
+      handOf[pr.l] = { L: hd.LL, R: hd.LR };
+      if (skF) handOf[pr.f] = { L: hd.FL, R: hd.FR };
+      const al = Math.min(scene.dancers[pr.l].alpha, skF ? scene.dancers[pr.f].alpha : 1);
+      hd.joins.forEach((j) => joinDots.push({ p: j, alpha: al, high: skF && j.z > skF.headZ }));
     });
+
+    scene.dancers.forEach((d, idx) => {
+      const sk = skels[idx];
+      const c = d.colors;
+      const al = d.alpha;
+      if (al <= 0.01) return;
+      const isF = d.role === 'f';
+
+      // Legs & shoes
+      ['L', 'R'].forEach((side) => {
+        const hip = sk['hip' + side];
+        const knee = sk['knee' + side];
+        const ankle = sk['ankle' + side];
+        seg(hip, knee, c.dark, isF ? 5 : 5.6, al);
+        seg(knee, ankle, c.dark, isF ? 4.2 : 4.8, al);
+        const glow = sk['glow' + side];
+        seg(sk['heel' + side], sk['toe' + side], glow > 0.05 ? GOLD : '#f3ece4', 4.4 + glow * 1.6, al, -1);
+      });
+
+      // Pelvis / skirt
+      if (isF) {
+        const hem = [];
+        for (let k = 0; k < 10; k++) {
+          const ang = (k / 10) * Math.PI * 2;
+          hem.push(pt(sk.pose, Math.cos(ang) * 11.5, d.gait.hipShift + Math.sin(ang) * 12.5, sk.pelvis.z - 15));
+          hem.push(pt(sk.pose, Math.cos(ang) * 5.5, d.gait.hipShift + Math.sin(ang) * 7.5, sk.pelvis.z + 3));
+        }
+        poly(hem, c.main, c.dark, al, 0.5, true);
+      } else {
+        seg(sk.hipL, sk.hipR, c.dark, 8, al, 0.3);
+      }
+
+      // Torso (filled) + chest stripe so front/back reads at a glance
+      const back = (p) => pt({ x: p.x, y: p.y, a: sk.pose.a }, -3.2, 0, p.z);
+      const front = (p) => pt({ x: p.x, y: p.y, a: sk.pose.a }, 3.6, 0, p.z);
+      poly([back(sk.shL), front(sk.shL), front(sk.shR), back(sk.shR), back(sk.hipR), front(sk.hipR), front(sk.hipL), back(sk.hipL)], c.main, c.dark, al, 1, true);
+      // Light chest panel sits on the front only, so a dancer seen from behind shows a plain dark-edged back.
+      const chest = (p, inset, dz) => pt({ x: p.x, y: p.y, a: sk.pose.a }, 4.4, inset, p.z + dz);
+      poly([chest(sk.shL, 3, -2), chest(sk.shR, -3, -2), chest(sk.hipR, -2.5, 7), chest(sk.hipL, 2.5, 7)], c.light, null, al, 1);
+
+      // Arms
+      const hands = handOf[idx] || relaxedHands(sk);
+      [['L', sk.shL, -1], ['R', sk.shR, 1]].forEach(([side, sh, sgn]) => {
+        let target = hands[side] || relaxedHands(sk)[side];
+        const out = pt({ x: 0, y: 0, a: sk.pose.a }, -0.25, sgn, 0);
+        const raised = target.z > sh.z + 6;
+        const pole = raised ? v3(out.x, out.y, 0.1) : v3(out.x * 0.55, out.y * 0.55, -1);
+        const armLen = isF ? 14.5 : 16;
+        if (vLen(vSub(target, sh)) > armLen * 2) target = vAdd(sh, vMul(vSub(target, sh), (armLen * 2) / vLen(vSub(target, sh))));
+        const elbow = solveJoint(sh, target, armLen, armLen, pole);
+        const col = target.z > sk.headZ + 4 ? GOLD : c.light;
+        seg(sh, elbow, col, 4.2, al, 1.2);
+        seg(elbow, target, col, 3.6, al, 1.2);
+        dot(target, 2.6, c.skin, null, al, 1.8);
+      });
+
+      // Neck, head, face direction, hair
+      seg(sk.neck, sk.head, c.skin, 4, al, 1.5);
+      // Head drawn as ONE item (hair ball + face cap clipped to it) so hair and face can never
+      // swap draw order mid-turn. `facing` = how much the face points at the camera (-1..1).
+      const hairCol = isF ? '#4a2f24' : '#2a2226';
+      const sl = -0.35 * d.gait.hipShift;
+      const fr = sk.pose.a * DEG;
+      const facing = (Math.cos(fr) * Math.sin(cam.yaw) + Math.sin(fr) * Math.cos(cam.yaw)) * Math.cos(cam.pitch);
+      const hq = proj(sk.head);
+      const fq = proj(pt(sk.pose, 1.5 + 7.2, sl, sk.headZ)); // point on the face, one head-radius forward
+      const eyes = [proj(pt(sk.pose, 7.8, sl - 2.7, sk.headZ + 1)), proj(pt(sk.pose, 7.8, sl + 2.7, sk.headZ + 1))];
+      const noseQ = proj(pt(sk.pose, 8.6, sl, sk.headZ - 1.7));
+      const tailA = proj(pt(sk.pose, -5, sl, sk.headZ + 2));
+      const tailB = proj(pt(sk.pose, -10.5, sl, sk.headZ - 10));
+      items.push({
+        depth: hq.depth + 2.2,
+        draw: () => {
+          const r = Math.max(2, 7.4 * hq.scale);
+          ctx.globalAlpha = al;
+          const tail = () => {
+            if (!isF) return;
+            ctx.strokeStyle = hairCol;
+            ctx.lineWidth = Math.max(1.4, 3.6 * hq.scale);
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(tailA.sx, tailA.sy);
+            ctx.lineTo(tailB.sx, tailB.sy);
+            ctx.stroke();
+          };
+          if (facing > 0) tail();
+          ctx.fillStyle = hairCol;
+          ctx.beginPath();
+          ctx.arc(hq.sx, hq.sy, r, 0, Math.PI * 2);
+          ctx.fill();
+          const capGrow = smooth((facing + 0.4) / 0.55);
+          if (capGrow > 0.01) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(hq.sx, hq.sy, r, 0, Math.PI * 2);
+            ctx.clip();
+            ctx.fillStyle = c.skin;
+            ctx.beginPath();
+            ctx.arc(hq.sx + (fq.sx - hq.sx) * 0.6, hq.sy + (fq.sy - hq.sy) * 0.6 + r * 0.12, r * 0.86 * capGrow, 0, Math.PI * 2);
+            ctx.fill();
+            const faceAlpha = smooth((facing + 0.1) / 0.3);
+            if (faceAlpha > 0.01) {
+              ctx.globalAlpha = al * faceAlpha;
+              ctx.fillStyle = '#1c1418';
+              eyes.forEach((e) => {
+                ctx.beginPath();
+                ctx.arc(e.sx, e.sy, Math.max(0.8, 1.15 * hq.scale), 0, Math.PI * 2);
+                ctx.fill();
+              });
+              ctx.fillStyle = c.dark;
+              ctx.beginPath();
+              ctx.arc(noseQ.sx, noseQ.sy, Math.max(0.9, 1.4 * hq.scale), 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+            ctx.globalAlpha = al;
+          }
+          if (facing <= 0) tail();
+        }
+      });
+
+      if (d.label) {
+        const q = proj(sk.head);
+        items.push({
+          depth: 1e6,
+          draw: () => {
+            ctx.globalAlpha = Math.min(1, al + 0.15);
+            const txt = d.spin === 'cw' ? `${d.label} ↻` : d.spin === 'ccw' ? `${d.label} ↺` : d.label;
+            ctx.font = `700 ${cam.ruedaMode && !d.primary ? 9 : 10.5}px sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = 'rgba(20, 17, 22, 0.85)';
+            ctx.strokeText(txt, q.sx, q.sy - 11.5 * q.scale - 5);
+            ctx.fillStyle = d.spin ? GOLD : c.main;
+            ctx.fillText(txt, q.sx, q.sy - 11.5 * q.scale - 5);
+          }
+        });
+      }
+    });
+
+    joinDots.forEach((j) => dot(j.p, j.high ? 4 : 3.2, j.high ? GOLD : '#ffffff', j.high ? '#ffffff' : GOLD, j.alpha, 3));
 
     items.sort((a, b) => a.depth - b.depth);
     items.forEach((it) => it.draw());
-
+    ctx.globalAlpha = 1;
     ctx.restore();
   }
 
-  function stepAnimation() {
+  // ==================== PLAYHEAD ====================
+  const anim = {
+    canvas: null,
+    container: null,
+    fig: null,
+    pattern: null,
+    rolePref: 'both',
+    tau: 0,          // continuous playhead in beats (unbounded, so partner changes keep progressing)
+    target: 0,       // where a paused / scrubbed playhead eases to
+    rate: 0,         // beats per millisecond while playing
+    runUntil: 0,     // playing: do not run past the next beat before the audio clock confirms it
+    lastTime: 0,
+    rafId: null,
+    dragging: false,
+    lastPtrX: 0,
+    lastPtrY: 0,
+    armShown: ''
+  };
+
+  const audioEngine = () => window.SalsaApp.audio;
+
+  function setPlayhead(pattern, beat, phraseIndex, snap) {
+    const T = pattern.T;
+    const barIdx = beat > 0 ? phraseIndex % pattern.numBars : 0;
+    const tLocal = barIdx * 8 + (beat >= 1 && beat <= 8 ? beat - 1 : 0);
+    const audio = audioEngine();
+    const playing = !!(audio && audio.isPlaying && beat > 0);
+    if (snap) {
+      anim.tau = tLocal;
+      anim.target = tLocal;
+      anim.rate = 0;
+      anim.runUntil = tLocal;
+      return;
+    }
+    if (playing) {
+      // Nearest equivalent of this beat at or just ahead of the playhead.
+      let goal = tLocal + Math.ceil((anim.tau - 0.6 - tLocal) / T) * T;
+      if (goal - anim.tau > 1.6) anim.tau = goal; // seek / first beat: jump rather than sprint
+      const beatMs = 60000 / ((audio.bpm || 155) * (audio.speed || 1));
+      anim.runUntil = goal + 1;
+      anim.rate = Math.max(0, anim.runUntil - anim.tau) / beatMs;
+      anim.target = anim.runUntil;
+    } else {
+      anim.rate = 0;
+      anim.target = tLocal + Math.round((anim.tau - tLocal) / T) * T;
+    }
+  }
+
+  function stepAnimation(now) {
     if (!anim.canvas || !document.body.contains(anim.canvas)) {
       anim.rafId = null;
       return;
     }
+    anim.rafId = requestAnimationFrame(stepAnimation);
+    const dt = Math.min(100, now - (anim.lastTime || now));
+    anim.lastTime = now;
+    if (!anim.pattern || anim.canvas.offsetParent === null) return; // hidden modal: skip the work
 
-    if (anim.targetFrame) {
-      if (!anim.currentPose) {
-        anim.currentPose = clonePose(anim.targetFrame);
-      } else {
-        // Smooth, fluid easing across the beat so full 360° spins are visibly animated!
-        const t = 0.14;
-        anim.currentPose.l.x = lerp(anim.currentPose.l.x, anim.targetFrame.l.x, t);
-        anim.currentPose.l.y = lerp(anim.currentPose.l.y, anim.targetFrame.l.y, t);
-        anim.currentPose.l.a = lerp(anim.currentPose.l.a, anim.targetFrame.l.a, t);
-        anim.currentPose.l.foot = anim.targetFrame.l.foot;
-        anim.currentPose.l.spin = anim.targetFrame.l.spin || '';
-
-        anim.currentPose.f.x = lerp(anim.currentPose.f.x, anim.targetFrame.f.x, t);
-        anim.currentPose.f.y = lerp(anim.currentPose.f.y, anim.targetFrame.f.y, t);
-        anim.currentPose.f.a = lerp(anim.currentPose.f.a, anim.targetFrame.f.a, t);
-        anim.currentPose.f.foot = anim.targetFrame.f.foot;
-        anim.currentPose.f.spin = anim.targetFrame.f.spin || '';
-
-        anim.currentPose.arm = anim.targetFrame.arm;
-      }
-
-      drawScene(anim.canvas, anim.currentPose, anim.rolePref);
+    const audio = audioEngine();
+    if (anim.rate > 0 && audio && audio.isPlaying) {
+      anim.tau = Math.min(anim.runUntil, anim.tau + anim.rate * dt);
+    } else {
+      anim.rate = 0;
+      const diff = anim.target - anim.tau;
+      anim.tau = Math.abs(diff) < 0.002 ? anim.target : anim.tau + diff * Math.min(1, dt * 0.009);
     }
 
-    anim.rafId = requestAnimationFrame(stepAnimation);
+    const scene = buildScene(anim.pattern, anim.fig, anim.tau, cam.ruedaMode, anim.rolePref);
+    drawScene(anim.canvas, scene);
+
+    const arm = sampleArm(anim.pattern, mod(anim.tau, anim.pattern.T));
+    const mode = arm.w < 0.5 ? arm.a : arm.b;
+    if (mode !== anim.armShown && anim.container) {
+      anim.armShown = mode;
+      const cap = anim.container.querySelector('[data-fw-arm-caption]');
+      if (cap) cap.textContent = `🙌 ${ARM_LABELS[mode] || ''}`;
+    }
   }
 
   function ensureLoop() {
     if (!anim.rafId) {
+      anim.lastTime = 0;
       anim.rafId = requestAnimationFrame(stepAnimation);
     }
   }
 
   function wireCanvasInteractions(container) {
     const canvas = container.querySelector('.fw-canvas');
-    if (!canvas || canvas.dataset.wired) return;
-    canvas.dataset.wired = '1';
+    if (!canvas) return;
     anim.canvas = canvas;
+    anim.container = container;
+    ensureLoop();
+    if (canvas.dataset.wired) return;
+    canvas.dataset.wired = '1';
 
     canvas.addEventListener('pointerdown', (e) => {
       anim.dragging = true;
@@ -1134,7 +1389,6 @@ window.SalsaApp = window.SalsaApp || {};
       anim.lastPtrY = e.clientY;
       canvas.setPointerCapture(e.pointerId);
     });
-
     canvas.addEventListener('pointermove', (e) => {
       if (!anim.dragging) return;
       const dx = e.clientX - anim.lastPtrX;
@@ -1143,13 +1397,10 @@ window.SalsaApp = window.SalsaApp || {};
       anim.lastPtrY = e.clientY;
       cam.yaw += dx * 0.012;
       if (cam.viewMode === '3d') {
-        cam.pitch = Math.max(0.16, Math.min(1.50, cam.pitch + dy * 0.008));
+        cam.pitch = Math.max(0.16, Math.min(1.5, cam.pitch + dy * 0.008));
       }
     });
-
-    const stopDrag = () => {
-      anim.dragging = false;
-    };
+    const stopDrag = () => { anim.dragging = false; };
     canvas.addEventListener('pointerup', stopDrag);
     canvas.addEventListener('pointercancel', stopDrag);
 
@@ -1158,65 +1409,46 @@ window.SalsaApp = window.SalsaApp || {};
         const mode = btn.getAttribute('data-fw-view');
         cam.viewMode = mode;
         cam.pitch = mode === 'top' ? cam.defaultPitchTop : cam.defaultPitch3d;
-        container.querySelectorAll('[data-fw-view]').forEach((b) => {
-          b.classList.toggle('active', b === btn);
-        });
+        container.querySelectorAll('[data-fw-view]').forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
-
     container.querySelectorAll('[data-fw-rueda]').forEach((btn) => {
       btn.addEventListener('click', () => {
         cam.ruedaMode = btn.getAttribute('data-fw-rueda') === '1';
-        container.querySelectorAll('[data-fw-rueda]').forEach((b) => {
-          b.classList.toggle('active', b === btn);
-        });
+        container.querySelectorAll('[data-fw-rueda]').forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
 
-    const rotL = container.querySelector('[data-fw-rot="-1"]');
-    const rotR = container.querySelector('[data-fw-rot="1"]');
-    const flipBtn = container.querySelector('[data-fw-flip]');
     const resetBtn = container.querySelector('[data-fw-reset]');
-
-    if (rotL) rotL.addEventListener('click', () => { cam.yaw -= Math.PI / 4; });
-    if (rotR) rotR.addEventListener('click', () => { cam.yaw += Math.PI / 4; });
-    if (flipBtn) flipBtn.addEventListener('click', () => { cam.yaw += Math.PI; });
     if (resetBtn) {
       resetBtn.addEventListener('click', () => {
         cam.yaw = cam.defaultYaw;
         cam.pitch = cam.viewMode === 'top' ? cam.defaultPitchTop : cam.defaultPitch3d;
       });
     }
+  }
 
-    ensureLoop();
+  // Beat number lives in the bottom play bar; here only the bar counter of multi-bar figures.
+  function pillText(beat, barIdx, numBars) {
+    return numBars > 1 ? `Bar ${barIdx + 1}/${numBars}` : '';
   }
 
   function renderHtml(fig, beat, phraseIndex, rolePref) {
     const pattern = resolvePattern(fig);
-    const numBars = pattern.bars.length;
+    const numBars = pattern.numBars;
     const barIdx = beat > 0 ? phraseIndex % numBars : 0;
-    const activeBeat = beat >= 1 && beat <= 8 ? beat : 1;
-    const frame = pattern.bars[barIdx][activeBeat];
 
     anim.fig = fig;
+    anim.pattern = pattern;
     anim.rolePref = rolePref;
-    anim.targetFrame = frame;
-    anim.currentPose = clonePose(frame);
-    anim.lastBeat = activeBeat;
-    anim.activeBeat = activeBeat;
-
-    const beatBadgeText =
-      beat === 0
-        ? 'Tap Play or a beat below'
-        : beat === 4 || beat === 8
-        ? `Beat ${beat} · Pause`
-        : `Beat ${beat}` + (numBars > 1 ? ` · Bar ${barIdx + 1}/${numBars}` : '');
+    anim.armShown = '';
+    setPlayhead(pattern, beat, phraseIndex, true);
 
     return `
       <div class="fw-stage-wrap">
         <div class="fw-header-row">
           <span class="fw-pattern-name">💃 ${pattern.label}</span>
-          <span class="fw-beat-pill" data-fw-pill>${beatBadgeText}</span>
+          <span class="fw-beat-pill" data-fw-pill ${numBars > 1 ? '' : 'hidden'}>${pillText(beat, barIdx, numBars)}</span>
         </div>
 
         <div class="fw-view-toolbar">
@@ -1228,12 +1460,7 @@ window.SalsaApp = window.SalsaApp || {};
             <button type="button" class="fw-tool-btn ${cam.viewMode === '3d' ? 'active' : ''}" data-fw-view="3d">3D</button>
             <button type="button" class="fw-tool-btn ${cam.viewMode === 'top' ? 'active' : ''}" data-fw-view="top">Top</button>
           </div>
-          <div class="fw-rot-controls" role="group" aria-label="Rotate dancers">
-            <button type="button" class="fw-tool-btn" data-fw-rot="-1" title="Rotate left 45°">↺</button>
-            <button type="button" class="fw-tool-btn" data-fw-rot="1" title="Rotate right 45°">↻</button>
-            <button type="button" class="fw-tool-btn" data-fw-flip title="Flip 180°">180°</button>
-            <button type="button" class="fw-tool-btn" data-fw-reset title="Reset camera">Reset</button>
-          </div>
+          <button type="button" class="fw-tool-btn" data-fw-reset title="Reset camera">⟲ Reset view</button>
         </div>
 
         <div class="fw-canvas-box">
@@ -1241,17 +1468,8 @@ window.SalsaApp = window.SalsaApp || {};
           <span class="fw-drag-hint">Drag to rotate &amp; tilt</span>
         </div>
 
-        <div class="fw-arm-caption" data-fw-arm-caption>🙌 ${ARM_LABELS[frame.arm] || ''}</div>
+        <div class="fw-arm-caption" data-fw-arm-caption>🙌 ${ARM_LABELS[pattern.keys[0].arm] || ''}</div>
 
-        <div class="fw-scrubber" role="group" aria-label="Step through beats manually">
-          ${[1, 2, 3, 4, 5, 6, 7, 8]
-            .map((b) => {
-              const isRest = b === 4 || b === 8;
-              const isActive = activeBeat === b;
-              return `<button type="button" class="fw-scrub-btn ${isRest ? 'rest' : ''} ${isActive ? 'active' : ''}" data-fw-beat="${b}">${isRest ? '·' : b}</button>`;
-            })
-            .join('')}
-        </div>
         ${pattern.note ? `<p class="fw-note">${pattern.note}</p>` : ''}
       </div>
     `;
@@ -1259,55 +1477,32 @@ window.SalsaApp = window.SalsaApp || {};
 
   function updateDom(container, fig, beat, phraseIndex, rolePref) {
     if (!container || !fig) return;
-    const canvas = container.querySelector('.fw-canvas');
-    if (!canvas) {
+    if (!container.querySelector('.fw-canvas')) {
       container.innerHTML = renderHtml(fig, beat, phraseIndex, rolePref);
       wireCanvasInteractions(container);
       return;
     }
-
     wireCanvasInteractions(container);
 
-    const pattern = resolvePattern(fig);
-    const numBars = pattern.bars.length;
-    const barIdx = beat > 0 ? phraseIndex % numBars : 0;
-    const activeBeat = beat >= 1 && beat <= 8 ? beat : 1;
-    const frame = pattern.bars[barIdx][activeBeat];
-
-    // On loop wrap back to beat 1, normalize currentPose angles cleanly so there's no wild unwind
-    if (activeBeat === 1 && anim.lastBeat >= 7 && anim.currentPose) {
-      anim.currentPose.l.a = frame.l.a;
-      anim.currentPose.f.a = frame.f.a;
-    }
-    anim.lastBeat = activeBeat;
-    anim.activeBeat = activeBeat;
-
+    const figChanged = anim.fig !== fig;
+    const pattern = figChanged || !anim.pattern ? resolvePattern(fig) : anim.pattern;
     anim.fig = fig;
+    anim.pattern = pattern;
     anim.rolePref = rolePref;
-    anim.targetFrame = frame;
+    setPlayhead(pattern, beat, phraseIndex, figChanged);
 
-    const cap = container.querySelector('[data-fw-arm-caption]');
-    if (cap) cap.textContent = `🙌 ${ARM_LABELS[frame.arm] || ''}`;
-
+    const numBars = pattern.numBars;
+    const barIdx = beat > 0 ? phraseIndex % numBars : 0;
     const pill = container.querySelector('[data-fw-pill]');
-    if (pill) {
-      pill.textContent =
-        beat === 0
-          ? 'Tap Play or a beat below'
-          : beat === 4 || beat === 8
-          ? `Beat ${beat} · Pause`
-          : `Beat ${beat}` + (numBars > 1 ? ` · Bar ${barIdx + 1}/${numBars}` : '');
-    }
-
-    container.querySelectorAll('[data-fw-beat]').forEach((btn) => {
-      btn.classList.toggle('active', Number(btn.getAttribute('data-fw-beat')) === activeBeat);
-    });
+    if (pill) pill.textContent = pillText(beat, barIdx, numBars);
   }
 
   window.SalsaApp.footwork = {
     renderHtml,
     updateDom,
     mount: wireCanvasInteractions,
-    resolvePattern
+    resolvePattern,
+    // Exposed for tests / tooling
+    _internals: { buildScene, drawScene, getPattern, PATTERN_DEFS, cam, buildSkeleton, handsFor }
   };
 })();

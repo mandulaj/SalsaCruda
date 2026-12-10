@@ -128,7 +128,7 @@ window.SalsaApp = window.SalsaApp || {};
         <div class="quiz-card">
           <div class="quiz-card-top">
             <span class="meta-tag accent-tag">${promptBadge}</span>
-            <span class="meta-tag">${esc(levelInfo.short)} · ${fig.counts} cts</span>
+            <span class="meta-tag">${esc(levelInfo.short)} · ${esc(fig.counts)} cts</span>
           </div>
 
           ${

@@ -95,7 +95,7 @@
         <button id="dockPlayBtn" class="dock-play-btn" title="Play / Pause (Space)" aria-label="Play or pause salsa rhythm">
           <span class="play-icon">▶</span>
         </button>
-        <div class="beat-dots" id="dockBeatDots" aria-hidden="true">
+        <div class="beat-dots" id="dockBeatDots" role="group" aria-label="Jump to beat">
           <span class="b-dot step" data-beat="1">1</span>
           <span class="b-dot step" data-beat="2">2</span>
           <span class="b-dot step" data-beat="3">3</span>
@@ -105,6 +105,7 @@
           <span class="b-dot step" data-beat="7">7</span>
           <span class="b-dot rest" data-beat="8">·</span>
         </div>
+        <button id="dockSlowBtn" class="dock-slow-btn" title="Slow motion: 1× → ½× → ¼× (S)" aria-label="Slow motion speed">1×</button>
         <button id="dockMixerBtn" class="dock-mixer-btn" title="Rhythm mixer &amp; shortcuts" aria-label="Open rhythm mixer">🥁</button>
       </div>
       <div class="dock-bottom-row">
@@ -117,6 +118,7 @@
           <input id="dockBpmSlider" type="range" min="100" max="210" step="1" value="155" aria-label="Tempo BPM" />
           <span id="dockBpmLabel" class="bpm-label">155 BPM</span>
         </div>
+        <a class="coffee-link" href="https://buymeacoffee.com/mandula" target="_blank" rel="noopener noreferrer" title="Buy me a coffee"><img src="assets/bmc-button.png" alt="Buy me a coffee" width="93" height="26" /></a>
       </div>
     </div>
   </footer>
@@ -161,6 +163,7 @@
             <span><kbd>↑</kbd> / <kbd>↓</kbd> Tempo ±5 BPM (<kbd>Shift</kbd> ±1)</span>
             <span><kbd>←</kbd> / <kbd>→</kbd> or <kbd>1</kbd>–<kbd>8</kbd> Step beat</span>
             <span><kbd>B</kbd> / <kbd>L</kbd> / <kbd>F</kbd> Both / Lead / Follow</span>
+            <span><kbd>S</kbd> Slow motion 1× / ½× / ¼×</span>
           </div>
         </div>
       </div>

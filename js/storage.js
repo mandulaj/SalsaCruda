@@ -27,6 +27,37 @@ window.SalsaApp = window.SalsaApp || {};
     return JSON.parse(JSON.stringify(obj));
   }
 
+  // Backups and saved state are untrusted input: keep only well-formed figures and known status values,
+  // so one bad entry can neither break rendering on every start-up nor inject markup.
+  function sanitizeUserFigures(obj) {
+    const out = {};
+    if (!obj || typeof obj !== 'object') return out;
+    Object.keys(obj).forEach((id) => {
+      const m = obj[id];
+      if (!m || typeof m !== 'object') return;
+      out[id] = { ...m, status: ['none', 'learning', 'solid'].includes(m.status) ? m.status : 'none' };
+    });
+    return out;
+  }
+
+  function sanitizeCustomFigures(list) {
+    if (!Array.isArray(list)) return [];
+    const halfOk = (h) => h && typeof h === 'object';
+    return list
+      .filter((f) => f && typeof f === 'object' && typeof f.id === 'string' && f.id && typeof f.name === 'string')
+      .map((f) => {
+        const steps = (Array.isArray(f.steps) ? f.steps : []).filter((st) => st && halfOk(st.c123) && halfOk(st.c567));
+        return {
+          ...f,
+          level: Number(f.level) || 1,
+          counts: Number(f.counts) || Math.max(1, steps.length) * 8,
+          aliases: Array.isArray(f.aliases) ? f.aliases.filter((a) => typeof a === 'string') : [],
+          buildsOn: Array.isArray(f.buildsOn) ? f.buildsOn.filter((b) => typeof b === 'string') : [],
+          steps
+        };
+      });
+  }
+
   function load() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -34,8 +65,8 @@ window.SalsaApp = window.SalsaApp || {};
       const parsed = JSON.parse(raw);
       return {
         version: 1,
-        userFigures: parsed.userFigures && typeof parsed.userFigures === 'object' ? parsed.userFigures : {},
-        customFigures: Array.isArray(parsed.customFigures) ? parsed.customFigures : [],
+        userFigures: sanitizeUserFigures(parsed.userFigures),
+        customFigures: sanitizeCustomFigures(parsed.customFigures),
         prefs: {
           ...DEFAULT_STATE.prefs,
           ...(parsed.prefs || {}),
@@ -172,8 +203,8 @@ window.SalsaApp = window.SalsaApp || {};
     }
     state = {
       version: 1,
-      userFigures: parsed.userFigures || {},
-      customFigures: Array.isArray(parsed.customFigures) ? parsed.customFigures : [],
+      userFigures: sanitizeUserFigures(parsed.userFigures),
+      customFigures: sanitizeCustomFigures(parsed.customFigures),
       prefs: {
         ...DEFAULT_STATE.prefs,
         ...(parsed.prefs || {}),

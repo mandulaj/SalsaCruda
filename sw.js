@@ -1,4 +1,4 @@
-const CACHE_NAME = 'salsacruda-v5';
+const CACHE_NAME = 'salsacruda-v8';
 const ASSETS = [
   './',
   './index.html',
@@ -9,7 +9,8 @@ const ASSETS = [
   './js/storage.js',
   './js/footwork.js',
   './js/practice.js',
-  './js/app.js'
+  './js/app.js',
+  './assets/bmc-button.png'
 ];
 
 self.addEventListener('install', (event) => {

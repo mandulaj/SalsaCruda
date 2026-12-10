@@ -223,7 +223,7 @@
 
         const badges = [
           `<span class="meta-tag">${esc(levelInfo.short)}</span>`,
-          `<span class="meta-tag">${fig.counts} cts</span>`,
+          `<span class="meta-tag">${esc(fig.counts)} cts</span>`,
           `<span class="meta-tag">${esc(handLabel)}</span>`
         ];
         if (fig.isCustom) badges.push('<span class="meta-tag accent-tag">Custom</span>');
@@ -323,6 +323,18 @@
       })
       .join('');
 
+    // Published references the description was checked against
+    const sourceLinks = (Array.isArray(fig.sources) ? fig.sources : [])
+      .map((src) => ({ href: safeHttpUrl(src && src.url), title: src && src.title }))
+      .filter((src) => src.href)
+      .map((src) => `<a class="source-link" href="${esc(src.href)}" target="_blank" rel="noopener noreferrer">${esc(src.title || src.href)} ↗</a>`)
+      .join('');
+    const sourcesHtml = sourceLinks
+      ? `<p class="source-row"><span class="source-label">${fig.verified === false ? 'See also:' : 'Sources:'}</span>${sourceLinks}</p>`
+      : fig.verified === false
+      ? '<p class="source-row"><span class="source-label">No published reference found — check with your teacher.</span></p>'
+      : '';
+
     const ytQuery = encodeURIComponent(`salsa cubana rueda ${fig.name}`);
     const ytUrl = `https://www.youtube.com/results?search_query=${ytQuery}`;
     const savedVideoHref = safeHttpUrl(meta.videoUrl);
@@ -337,44 +349,27 @@
       </div>
 
       <p id="detailSummaryText" style="margin:0; font-size:0.9rem;">${esc(meta.customSummary || fig.summary)}</p>
+      ${sourcesHtml}
 
       <div class="detail-meta-chips">
         <span class="meta-tag">${esc(levelInfo.label)}</span>
         <span class="meta-tag">${esc(catLabel)}</span>
         <span class="meta-tag">Hold: ${esc(handLabel)}</span>
-        <span class="meta-tag">${fig.counts} counts</span>
+        <span class="meta-tag">${esc(fig.counts)} counts</span>
       </div>
 
       ${prereqsHtml ? `<div class="prereq-row"><span class="prereq-label">Builds on:</span>${prereqsHtml}</div>` : ''}
 
       <section class="trainer-box">
-        <div class="trainer-header">
-          <span class="trainer-title">Beat Trainer · ${audio.bpm} BPM</span>
-          <div class="trainer-controls">
-            <button type="button" id="detailPlayBtn" class="trainer-play-btn ${audio.isPlaying ? 'playing' : ''}">
-              ${audio.isPlaying ? '⏸ Pause Beat' : '▶ Play Beat'}
-            </button>
-          </div>
-        </div>
         <div id="detailFootworkContainer">
           ${footwork.renderHtml(fig, ui.currentBeat, ui.currentPhrase, prefs.role)}
-        </div>
-        <div class="trainer-beats" id="detailBeatDots">
-          <span class="b-dot step" data-beat="1">1</span>
-          <span class="b-dot step" data-beat="2">2</span>
-          <span class="b-dot step" data-beat="3">3</span>
-          <span class="b-dot rest" data-beat="4">4</span>
-          <span class="b-dot step" data-beat="5">5</span>
-          <span class="b-dot step" data-beat="6">6</span>
-          <span class="b-dot step" data-beat="7">7</span>
-          <span class="b-dot rest" data-beat="8">8</span>
         </div>
         ${stepsHtml}
         ${fig.tip ? `<div class="tip-box"><strong>Tip:</strong> ${esc(fig.tip)}</div>` : ''}
       </section>
 
-      <section class="section-card">
-        <h3>Video Reference</h3>
+      <details class="section-card fold" ${meta.videoUrl ? 'open' : ''}>
+        <summary>Video Reference</summary>
         <div id="detailVideoEmbed">${embedHtml}</div>
         <div class="video-btn-row">
           <a class="btn secondary" href="${ytUrl}" target="_blank" rel="noopener noreferrer">🔍 Search YouTube</a>
@@ -391,10 +386,10 @@
           <input id="detailVideoInput" type="url" value="${esc(meta.videoUrl)}" placeholder="https://youtube.com/watch?v=... or youtu.be/..." />
           <p class="video-hint">Supports YouTube links, Shorts, timestamps (?t=30s), or direct .mp4 links.</p>
         </div>
-      </section>
+      </details>
 
-      <section class="section-card">
-        <h3>Personalize for Your School</h3>
+      <details class="section-card fold" ${meta.customName || meta.customSummary || meta.notes ? 'open' : ''}>
+        <summary>My Notes &amp; Custom Name</summary>
         <div class="form-group">
           <label class="field-label" for="detailRenameInput">Custom Name (what your teacher calls it)</label>
           <input id="detailRenameInput" type="text" value="${esc(meta.customName)}" placeholder="${esc(fig.name)}" />
@@ -412,7 +407,7 @@
             ? `<button type="button" id="btnDeleteCustom" class="btn danger">Delete Custom Figure</button>`
             : ''
         }
-      </section>
+      </details>
     `;
 
     openModal('detailModal');
@@ -438,14 +433,6 @@
         openFigureDetail(targetId);
       });
     });
-
-    // Play/Pause inside detail sheet (resumes from current beat)
-    const playBtn = document.getElementById('detailPlayBtn');
-    if (playBtn) {
-      playBtn.addEventListener('click', () => {
-        audio.toggle();
-      });
-    }
 
     // Rename input
     const renameInput = document.getElementById('detailRenameInput');
@@ -507,14 +494,6 @@
     const fwContainer = document.getElementById('detailFootworkContainer');
     if (fwContainer) {
       footwork.mount(fwContainer);
-      fwContainer.addEventListener('click', (e) => {
-        const btn = e.target.closest('[data-fw-beat]');
-        if (!btn) return;
-        const b = Number(btn.getAttribute('data-fw-beat'));
-        ui.manualBeat = b;
-        audio.seekToBeat(b);
-        syncBeatVisuals(b, ui.currentPhrase);
-      });
     }
 
     // Delete custom figure
@@ -601,7 +580,11 @@
   function closeModal(id) {
     const modal = document.getElementById(id);
     if (modal) modal.classList.add('hidden');
-    if (id === 'detailModal') ui.activeFigureId = null;
+    if (id === 'detailModal') {
+      ui.activeFigureId = null;
+      // Tear the sheet down so an embedded class video stops playing and the 3D canvas loop ends.
+      el.detailBody.innerHTML = '';
+    }
   }
 
   // ==================== MODE SWITCHING ====================
@@ -753,6 +736,10 @@
       }
 
       const lower = e.key.toLowerCase();
+      if (lower === 's' && ui.cycleSpeed) {
+        ui.cycleSpeed();
+        return;
+      }
       if (lower === 'b') {
         setRole('both');
       } else if (lower === 'l') {
@@ -835,6 +822,27 @@
     });
 
     el.dockMixerBtn.addEventListener('click', () => openModal('mixerModal'));
+
+    // Slow motion: cycles 1× → ½× → ¼× (music and animation slow down together)
+    const slowBtn = document.getElementById('dockSlowBtn');
+    const cycleSpeed = () => {
+      const next = audio.speed === 1 ? 0.5 : audio.speed === 0.5 ? 0.25 : 1;
+      audio.setSpeed(next);
+      slowBtn.textContent = next === 1 ? '1×' : next === 0.5 ? '½×' : '¼×';
+      slowBtn.classList.toggle('active', next !== 1);
+    };
+    slowBtn.addEventListener('click', cycleSpeed);
+    ui.cycleSpeed = cycleSpeed;
+
+    // Beat dots double as the scrubber: tap a beat to jump there
+    el.dockBeatDots.addEventListener('click', (e) => {
+      const dot = e.target.closest('[data-beat]');
+      if (!dot) return;
+      const b = Number(dot.getAttribute('data-beat'));
+      ui.manualBeat = b;
+      audio.seekToBeat(b);
+      syncBeatVisuals(b, ui.currentPhrase);
+    });
 
     // Mixer controls
     el.claveToggle.addEventListener('click', (e) => {
